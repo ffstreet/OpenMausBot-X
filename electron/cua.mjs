@@ -17,6 +17,7 @@ import { driverFailure } from "./cua-failure.mjs";
 import { createHelperRestarts, followLinuxConnection } from "./cua-restart.mjs";
 import { watchDriver } from "./cua-watch.mjs";
 import { missingPermissions } from "./lent-screen-failures.mjs";
+import { startMacDesktop } from "./macos-desktop.mjs";
 
 const { localOnly } = localOriginModule;
 
@@ -32,7 +33,7 @@ const {
   reapStaleAppImageCuaBundles,
   stageAppImageCuaBundle,
 } = require("./cua-linux-bundle.cjs");
-const { driverBlocked, linuxLocalControlSupport, macDriverUnsupported } = require("./capabilities.cjs");
+const { driverBlocked, linuxLocalControlSupport, localComputerReady, macDesktopUnsupported, usesMacDesktop } = require("./capabilities.cjs");
 const { probeCuaHyprlandPlugin } = require("./cua-hyprland.cjs");
 
 const INSTALLED_DRIVER = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver";
@@ -51,6 +52,7 @@ const WIN_INSTALLED_DRIVERS = [
   path.join(app.getPath("home"), "AppData", "Local", "Programs", "CuaDriver", "cua-driver.exe"),
 ];
 let embeddedHost = null;
+let macDesktop = null;
 let embeddedGeneration = null;
 let startupAbort = null;
 /** On Windows a start that failed for a reason that passes (a slow first start while the system scans the new helper)
@@ -77,7 +79,7 @@ const helperRestarts = createHelperRestarts({
   restart: async () => {
     if (process.platform === "linux") return (await (await ensureLinuxRuntime()).retry())?.status === "ready";
     const connection = await startCua({ attempt: RETRY_AFTER_MS.length });
-    if (connection?.mode === "embedded" || connection?.mode === "standalone") return true;
+    if (localComputerReady(process.platform, connection)) return true;
     return driverBlocked(connection?.reason) || missingPermissions(connection?.reason).length > 0 ? "needs-person" : false;
   },
   // Linux already published its own unavailable record: a legacy-shaped one would not fit its schema.
@@ -319,7 +321,8 @@ async function startEmbedded(binary, signal) {
 
 export async function startCua({ attempt = 0 } = {}) {
   if (process.platform === "linux") return (await ensureLinuxRuntime()).initialize();
-  const tooOld = macDriverUnsupported(process.platform, os.release());
+  const olderMac = usesMacDesktop(process.platform, os.release());
+  const tooOld = macDesktopUnsupported(process.platform, os.release());
   if (tooOld) return persistAndNotify({ mode: "unavailable", ...tooOld });
   clearTimeout(retryTimer);
   retryTimer = null;
@@ -327,6 +330,27 @@ export async function startCua({ attempt = 0 } = {}) {
   startupAbort?.abort();
   startupAbort = new AbortController();
   const { signal } = startupAbort;
+  if (olderMac) {
+    if (macDesktop) return connectionStore.get();
+    const binary = macDesktopBinary();
+    if (!fs.existsSync(binary)) return persistAndNotify({ mode: "unavailable", reason: "macOS desktop helper binary not found" });
+    try {
+      const status = await permissionsFromBinary(binary);
+      signal.throwIfAborted();
+      const missing = [!status.accessibility && "Accessibility", !status.screen_recording && "Screen Recording"].filter(Boolean);
+      if (missing.length) return persistAndNotify({ mode: "unavailable", reason: `${missing.join(" and ")} permissions required; grant access in System Settings and restart OpenMausBot` });
+      macDesktop = await startMacDesktop(binary, signal);
+      if (signal.aborted) {
+        await macDesktop.stop();
+        macDesktop = null;
+        signal.throwIfAborted();
+      }
+      return persistAndNotify(macDesktop.connection);
+    } catch (error) {
+      signal.throwIfAborted();
+      return persistAndNotify({ mode: "unavailable", reason: driverFailure(error) });
+    }
+  }
   const binary = resolveDriverBinary();
   if (!binary) {
     return persistAndNotify({
@@ -422,9 +446,12 @@ function watchMacDriver(connection) {
   } });
 }
 
-export async function cuaPermissionsStatus() {
-  const binary = resolveDriverBinary();
-  if (!binary) return { available: false };
+function macDesktopBinary() {
+  return app.isPackaged ? path.join(process.resourcesPath, "macos-desktop")
+    : path.join(app.getAppPath(), "dist-native", process.arch, "macos-desktop");
+}
+
+async function permissionsFromBinary(binary) {
   const out = await execFileAsync(binary, ["permissions", "status", "--json"], {
     encoding: "utf8",
     timeout: 5000,
@@ -438,6 +465,11 @@ export async function cuaPermissionsStatus() {
   } catch {
     return { available: true, raw: out.stdout?.trim() };
   }
+}
+
+export async function cuaPermissionsStatus() {
+  const binary = usesMacDesktop(process.platform, os.release()) ? macDesktopBinary() : resolveDriverBinary();
+  return binary && fs.existsSync(binary) ? permissionsFromBinary(binary) : { available: false };
 }
 
 export async function stopCua() {
@@ -460,6 +492,9 @@ export async function stopCua() {
   const host = embeddedHost;
   embeddedHost = null;
   embeddedGeneration = null;
+  const compatibilityHost = macDesktop;
+  macDesktop = null;
+  if (compatibilityHost) await compatibilityHost.stop();
   if (host) {
     try {
       await host.stop();
@@ -483,7 +518,7 @@ function restartCua() {
       await stopping;
       if (generation !== lifecycleGeneration) throw new Error("Computer use restart cancelled");
       const connection = await startCua();
-      const ready = connection?.mode === "embedded" || connection?.mode === "standalone";
+      const ready = localComputerReady(process.platform, connection);
       return {
         enabled: ready,
         status: ready ? "ready" : "error",

@@ -163,7 +163,8 @@
               "cloud",
               "vm",
               "local",
-              "browser"
+              "browser",
+              "remote"
             ]
           }
         }

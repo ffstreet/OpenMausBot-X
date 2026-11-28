@@ -78,6 +78,7 @@ type Phase =
   | "vps-stopped"
   | "local"
   | "local-unavailable"
+  | "remote"
   | "auto-unavailable"
   | "team-boat"
   | "show-ready-boat"
@@ -271,7 +272,7 @@ export function ComputerPanel({
       if (controller.signal.aborted) return;
       const surface = status.surface;
       setAutoSurface({ key: connectionKey, surface:
-        surface === "cloud" || surface === "vm" || surface === "local" || surface === "browser" || surface === "off"
+        surface === "cloud" || surface === "vm" || surface === "local" || surface === "browser" || surface === "remote" || surface === "off"
           ? surface : undefined });
     }).catch((cause) => {
       if (controller.signal.aborted) return;
@@ -401,6 +402,11 @@ export function ComputerPanel({
     }
     if (bot.computer === "browser") {
       setPhase("browser");
+      return;
+    }
+    if (bot.computer === "remote") {
+      setPhase("remote");
+      setResolvedComputerSelection({ botId: bot.id, threadId: bot.threadId, computer: bot.computer, cloudBackend });
       return;
     }
     if (bot.computer === "local") {
@@ -1176,6 +1182,7 @@ export function ComputerPanel({
     "vps-incompatible": t("computer.phase.vpsIncompatible"),
     "vps-stopped": t("computer.phase.vpsStopped"),
     "local-unavailable": localDisabledReason ?? t("computer.phase.localUnavailable"),
+    remote: viewOf("remote").line,
     "vm-unavailable": t("computer.phase.vmUnavailable"),
     browser: viewOf("browser").line,
     off: viewOf("off").line,
@@ -1305,6 +1312,7 @@ export function ComputerPanel({
             <span>{t("computer.screenOf", { name: bot.name })}</span>
             {currentTeamComputer && <span className="text-[11px]">{autoView.short}</span>}
             {phase === "local" && <span className="text-[11px]">{t("computer.badge.local")}</span>}
+            {phase === "remote" && <span className="text-[11px]">{t("place.remote")}</span>}
             {liveHere && <span className="flex items-center gap-1.5 text-[11px] font-medium text-ink"><span className="size-1.5 rounded-full bg-success" />{t("computer.inControl")}</span>}
             {phase === "vm" && !liveHere && <span className="text-[11px]">{t("vm.dest.vm")}</span>}
             {(phase === "show-ready-boat" || phase === "show-sleeping-boat" || phase === "show-pending-boat") && (

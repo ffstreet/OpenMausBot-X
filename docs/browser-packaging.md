@@ -36,14 +36,16 @@ real Chrome whenever this machine has one, chosen once per machine
    `HKLM\SOFTWARE\Policies\Google\Chrome` key, or a JSON file in
    `/etc/opt/chrome/policies/managed`). Bots get their own profiles; the
    person's Chrome profile is never touched.
-2. Otherwise **Chrome for Testing** 153.0.8010.47, downloaded once into
+2. When Google Chrome is absent, use an installed **Brave Browser**. Bots get
+   their own Brave profiles.
+3. Otherwise **Chrome for Testing** 153.0.8010.47, downloaded once into
    `tools/chrome/` in the data directory at first launch, checked against its
    pinned size and SHA-256 before it is unpacked, and moved into place in one
    rename. Only platforms with a pin download (Apple silicon Macs and Linux
    servers on x64 or arm64 today; `scripts/pin-chrome-for-testing.ts` measures
    more). A browser call made
    during the download waits up to 45 seconds, then says how far it got.
-3. A Linux desktop without Google Chrome, and a platform without a pin, keep
+4. A Linux desktop without Google Chrome or Brave, and a platform without a pin, keep
    the bundled headless shell. That stays the machine's choice; it never
    changes while the server runs.
 
@@ -52,9 +54,10 @@ Servers and the Docker image name their browser with
 Chrome for Testing `agent-browser install` put in place. A Linux server where
 agent-browser already finds a browser (Chrome, Chromium or Brave on `PATH`, or a
 complete Puppeteer or Playwright Chromium in their caches) keeps it; with none,
-it downloads its own as in step 2. `OMB_CHROME_PATH`
+it downloads its own as in step 3. `OMB_CHROME_PATH`
 names one explicitly. An `OMB_AGENT_BROWSER_PATH` engine keeps its own choice
-unless a Chrome is named too.
+unless a browser executable is named too. To choose Brave when Chrome is also
+installed, set `OMB_CHROME_PATH` to the Brave executable before launch.
 
 **Identity.** The chosen Chrome reports exactly what it reports headed, read
 from the binary itself once per version: its own user agent without

@@ -1,4 +1,4 @@
-import { Box, Check, Cloud, Globe, Monitor, Power, Sparkles } from "lucide-react";
+import { Box, Check, Cloud, Globe, Monitor, Network, Power, Sparkles } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Bot, ConfigStatus } from "@/state/store";
 import type { PlaceView } from "../../shared/place-view";
@@ -15,6 +15,7 @@ const WORKS_ON_CHOICES = [
   ["cloud", "place.cloud", "computer.dest.cloudDesc", Cloud],
   ["vm", "vm.dest.vm", "computer.dest.vmDesc", Box],
   ["local", "vm.dest.local", "computer.dest.localDesc", Monitor],
+  ["remote", "place.remote", "computer.dest.remoteDesc", Network],
   ["browser", "vm.dest.browser", "computer.dest.browserDesc", Globe],
   ["off", "vm.dest.off", "computer.dest.offDesc", Power],
 ] as const satisfies ReadonlyArray<readonly [WorksOnMode, LocaleKey, LocaleKey, LucideIcon]>;

@@ -421,6 +421,8 @@ import {
 import { shellTimeoutHookResult } from "./shell-timeout-hint.ts";
 import { spillToolResult } from "./tool-result-spill.ts";
 import { gatedLocalComputer } from "./local-computer.ts";
+import { RemoteDesktop, remoteDesktopConfig, remoteDesktopRpc } from "./remote-desktop.ts";
+import { RemoteCuaDesktop, remoteCuaConfig } from "./remote-cua.ts";
 import { desktopComputer, thisComputerNotReadyError } from "./desktop-computer.ts";
 import { askToUseYourComputer, cancelYourComputerAsks, claimWithYourComputerConsent, dismissStaleYourComputerCards, yourComputerCallFrom, yourComputerWaiting, type YourComputerBus } from "./your-computer-consent.ts";
 import { createComputerAsksHost } from "./host/computer-asks-host.ts";
@@ -1589,6 +1591,7 @@ type InternalCapability = {
   teamComputerId?: string;
   /** Set only by the harness at attach; null: mounted, and the first call creates or wakes the Boat. */
   boxId?: string | null;
+  remoteDesktop?: true;
   browserSession?: string;
   roomHandoffId?: string;
   attachedFiles?: number;
@@ -2071,6 +2074,7 @@ function releaseTurnResources(owner: TurnOwner | undefined): void {
   cancelYourComputerAsks(owner.threadId, owner.generation);
   if (settlingResourceOwners.get(owner.threadId) === owner.generation) settlingResourceOwners.delete(owner.threadId);
   cloudComputerPower.released(owner);
+  releaseRemoteDesktop(owner);
   turnResources.release(owner);
   if (turnResourceOwners.get(owner.threadId)?.generation === owner.generation) turnResourceOwners.delete(owner.threadId);
   if (turnComputerResources.get(owner.threadId)?.owner.generation === owner.generation) turnComputerResources.delete(owner.threadId);
@@ -2082,6 +2086,7 @@ function releaseTurnResources(owner: TurnOwner | undefined): void {
 }
 
 function releaseTurnComputer(owner: TurnOwner): void {
+  releaseRemoteDesktop(owner);
   turnResources.release(owner);
   if (turnComputerResources.get(owner.threadId)?.owner.generation === owner.generation) turnComputerResources.delete(owner.threadId);
   if (teamComputerTurns.get(owner.threadId)?.owner.generation === owner.generation) teamComputerTurns.delete(owner.threadId);
@@ -2446,9 +2451,9 @@ function controlIntegration(
   botId: string,
   threadId: string,
   generation: string,
-  machine: "this computer" | { localVmTarget?: LocalVmTarget; boxId?: string | null } = {},
+  machine: "this computer" | { localVmTarget?: LocalVmTarget; boxId?: string | null; remoteDesktop?: true } = {},
 ) {
-  const { localVmTarget, boxId } = machine === "this computer" ? {} : machine;
+  const { localVmTarget, boxId, remoteDesktop } = machine === "this computer" ? {} : machine;
   return {
     url: `http://127.0.0.1:${PORT}/api/internal/computer-control?botId=${encodeURIComponent(botId)}`,
     token: mintInternalCapability({
@@ -2459,11 +2464,12 @@ function controlIntegration(
       kind: "computer",
       ...(localVmTarget ? { localVmTarget } : {}),
       ...(boxId !== undefined ? { boxId } : {}),
+      ...(remoteDesktop ? { remoteDesktop } : {}),
       ...(teamComputerTurns.get(threadId) ? { teamComputerId: teamComputerTurns.get(threadId)!.computerId } : {}),
       skillAuthoring: false,
       createdBots: 0,
       openedThreads: 0,
-    }, { perTurn: machine !== "this computer" && boxId === undefined }), // a cloud computer's tools are served here per call: nothing in the engine goes stale with the machine
+    }, { perTurn: machine !== "this computer" && boxId === undefined && !remoteDesktop }),
   };
 }
 
@@ -5762,13 +5768,64 @@ function cloudEngine(instance: ReturnType<typeof registry.get>, model?: string):
 
 /** The agent process holds only a turn-scoped capability naming this Boat, never a Boat credential. */
 function cloudComputerTools(botId: string, owner: TurnOwner, boxId: string | null): NonNullable<SendTurnInput["integrations"]>["localComputer"] {
-  const control = controlIntegration(botId, owner.threadId, owner.generation, { boxId });
+  return harnessComputerTools(controlIntegration(botId, owner.threadId, owner.generation, { boxId }));
+}
+
+function harnessComputerTools(control: ReturnType<typeof controlIntegration>, platform: "linux" | "darwin" = "linux"): NonNullable<SendTurnInput["integrations"]>["localComputer"] {
   return {
     command: process.execPath,
     args: [SPAWNED_PROXIES.harnessMcp, "computer"],
     env: { ...AGENTS_NODE_FLAG, OMB_HARNESS_URL: `http://127.0.0.1:${PORT}`, [harnessMcpTokenEnv("computer")]: control.token },
-    platform: "linux",
+    platform,
   };
+}
+
+const remoteDesktopTurns = new Map<string, { generation: string; desktop: RemoteDesktop | RemoteCuaDesktop }>();
+function configuredRemoteDesktop() {
+  if (CLOUD_HOME || CLOUD_TEAM || HOSTED_WORKSPACE || managedPolicy.current()) return undefined;
+  return process.env.OMB_REMOTE_CUA_SSH_HOST?.trim() ? remoteCuaConfig(process.env) : remoteDesktopConfig(process.env);
+}
+
+function releaseRemoteDesktop(owner: TurnOwner) {
+  const turn = remoteDesktopTurns.get(owner.threadId);
+  if (turn?.generation !== owner.generation) return;
+  remoteDesktopTurns.delete(owner.threadId);
+  turn.desktop.stop();
+}
+
+async function mountRemoteDesktop(owner: TurnOwner, botId: string, opts: {
+  isCurrent(): boolean;
+  onRejected(failure: string, error?: unknown): void;
+  onClaimed(capture: () => Promise<{ png: string; format: string }>): void;
+}) {
+  const target = configuredRemoteDesktop();
+  if (!target) throw new Error("The remote desktop is unavailable. Check its configuration.");
+  const { threadId, generation } = owner;
+  const desktop = "sshHost" in target ? new RemoteCuaDesktop(target) : new RemoteDesktop(target);
+  remoteDesktopTurns.set(threadId, { desktop, generation });
+  if (desktop instanceof RemoteCuaDesktop) {
+    try {
+      await desktop.prepare();
+      if (!opts.isCurrent()) throw new DirectTurnSetupCancelled("turn stopped while its remote desktop was prepared");
+    } catch (error) {
+      releaseRemoteDesktop(owner);
+      throw error;
+    }
+  }
+  autoVmClaims.set(threadId, {
+    owner, lazy: true, label: "the remote desktop", onRejected: opts.onRejected,
+    claim: async () => {
+      await bindTurnComputer(owner, "computer:remote", true);
+      if (!(desktop instanceof RemoteDesktop)) return;
+      opts.onClaimed(() => desktop.frame(AbortSignal.timeout(8_000), () => {
+        if (!configuredRemoteDesktop() || !opts.isCurrent() || sharedVm.snapshot(botId, threadId).held) {
+          throw new Error("The remote desktop is unavailable.");
+        }
+      }));
+    },
+  });
+  return harnessComputerTools(controlIntegration(botId, threadId, generation, { remoteDesktop: true }),
+    desktop instanceof RemoteCuaDesktop ? "darwin" : "linux");
 }
 
 /** `askNow`: read at the first screen call (an Auto pin below Full access, checked live), so the person is asked once then. */
@@ -5984,7 +6041,8 @@ async function selectableComputers(bot: BotRecord) {
   const caps = instance?.adapter.capabilities;
   const off = bot.computer === "off";
   const toolsLeaveOut = computerToolsRefusal(bot.toolScope, "works-on", bot.name)?.message;
-  const surfaces = (["cloud", "vm", "local", "browser"] as const).filter(surface => !CLOUD_HOME || cloudHomeOffersPlace(surface));
+  const surfaces = (["cloud", "vm", "local", "browser", "remote"] as const).filter(surface =>
+    (!CLOUD_HOME || cloudHomeOffersPlace(surface)) && (surface !== "remote" || configuredRemoteDesktop()));
   let ownDesktopAwaitsUpdate = false;
   return withoutHostWhileUpdating(await Promise.all(surfaces.map(async surface => {
     let ready = false;
@@ -6030,6 +6088,9 @@ async function selectableComputers(bot: BotRecord) {
       } else if (surface === "browser") {
         ready = browserSelectable(bot);
         reason = "The built-in browser is disabled, not installed, or unsupported by this model.";
+      } else if (surface === "remote") {
+        ready = caps?.computerMcp === true;
+        reason = "This model does not support desktop tools.";
       }
     } catch (error) { reason = error instanceof Error ? error.message : String(error); }
     const kind = surface === "local" ? "thisComputer" : surface === "vm" ? "localVm" : surface === "cloud" ? (bot.cloudBackend === "vps" ? "vps" : "box") : undefined;
@@ -7849,7 +7910,7 @@ async function beginTurn(
       }
       let previewCapture: (() => Promise<{ png: string; format: string }>) | null = null;
       let browserCapture: (() => Promise<{ png: string; format: string }>) | null = null;
-      let computerKind: "box" | "vps" | "vm" | "local" | null = null;
+      let computerKind: "box" | "vps" | "vm" | "local" | "remote" | null = null;
       let autoVpsProblem: string | null = null;
       let autoVpsReachable: boolean | undefined, autoVpsOutdated = false, vmUpdateNote = "";
       /** A capture in flight after another thread owns the shared desktop would picture its work under this bot's name. */
@@ -8042,6 +8103,16 @@ async function beginTurn(
         } else if (wants === "local") {
           integrations.localComputer = await mountHostComputer(resourceOwner, bot.id, mountsLocalComputer, surfaceLazyClaimRejection("this computer"), () => placeSource === "auto-pin" && liveApprovalMode(bot, threadId, commsDepth > 0) !== "full", savedSteps.journals(directRequestOwners.get(threadId)));
           computerKind = "local";
+        } else if (wants === "remote") {
+          if (!mountsComputerMcp || computerToolsRefusal(toolScope, placeSource ?? "works-on", bot.name)) {
+            throw new Error("This bot cannot use the remote desktop. Check its model and desktop tool settings.");
+          }
+          integrations.localComputer = await mountRemoteDesktop(resourceOwner, bot.id, {
+            isCurrent: () => directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId),
+            onRejected: surfaceLazyClaimRejection("the remote desktop"),
+            onClaimed: adoptClaimedCapture,
+          });
+          computerKind = "remote";
         }
 
           // Auto stays read-only on the VPS unless the person opted this bot into remote lifecycle actions.
@@ -9575,7 +9646,7 @@ async function runClaimedGroupMemberTurn(
   let providerDispatched = false;
   let setupStallReason: string | undefined;
   let unregisterSetupStall = () => {};
-  let roomComputerKind: "local" | "vps" | "box" | null = null;
+  let roomComputerKind: "local" | "vps" | "box" | "remote" | null = null;
   let roomVpsBotId: string | null = null;
   let roomScreenBotId: string | null = null;
   const releaseRoomVmLease = () => {
@@ -9870,6 +9941,16 @@ async function runClaimedGroupMemberTurn(
       if (!roomSetupIsCurrent()) return false;
       roomComputerKind = "local";
     }
+    if (!roomTeamComputer && roomPlan.computer === "remote") {
+      if (instance.adapter.capabilities.computerMcp !== true || computerToolsRefusal(readyBot.toolScope, "room", readyBot.name)) {
+        throw new Error("This bot cannot use the remote desktop. Check its model and desktop tool settings.");
+      }
+      integrations.localComputer = await mountRemoteDesktop(resourceOwner, readyBot.id, {
+        isCurrent: roomSetupIsCurrent, onRejected: failRoomClaim, onClaimed: showClaimedScreen,
+      });
+      if (!roomSetupIsCurrent()) return false;
+      roomComputerKind = "remote";
+    }
     if (!roomTeamComputer && roomPlan.computer === "cloud") {
       if (turnProvider(readyBot) === "vps") {
         vpsThreadStarted(readyBot.id, threadId);
@@ -9927,7 +10008,7 @@ async function runClaimedGroupMemberTurn(
     }
   } catch (error) {
     const place = roomPlan.computer;
-    if (place !== "cloud" && place !== "vm" && place !== "local") throw error;
+    if (place !== "cloud" && place !== "vm" && place !== "local" && place !== "remote") throw error;
     throw await asPlaceFailure(error, place, "room", readyBot, turnProvider(readyBot) === "vps" ? "vps" : "box");
   }
 
@@ -11582,6 +11663,7 @@ function configStatus() {
     },
     box: { ...boat.describeBoatAccount(cfg), ...(boat.boatAccount(cfg)?.included ? {} : keyHint(cfg.box?.token)) },
     vps: { configured: Boolean(vpsSshAlias(cfg)), sshAlias: vpsSshAlias(cfg) ?? "", servers: cfg.vpsServers ?? [], ...vpsResources(cfg) },
+    remoteDesktopConfigured: Boolean(configuredRemoteDesktop()),
     opencodeGo: { ...keyStatus(cfg.opencodeGo?.apiKey), providerKeys: Object.keys(openCodeProviderKeys(cfg)) },
     tts: tts.describeVoice(cfg),
     decider: describeDecider(cfg), helpers: describeHelpers(cfg),
@@ -12797,7 +12879,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const refusal = canSelect ? undefined : bot.computer === "off" ? COMPUTER_OFF_REFUSAL : computerPickRefusal(request?.generation === internalCapability.generation ? request.kind : undefined);
         if (method === "POST" && refusal) return json(res, 403, { error: refusal });
         if (method === "POST" && requested !== "auto" && !parseSurface(requested)) {
-          return json(res, 400, { error: "surface must be auto, cloud, vm, local, or browser" });
+          return json(res, 400, { error: "surface must be auto, cloud, vm, local, browser, or remote" });
         }
         const unoffered = CLOUD_HOME && method === "POST" && requested !== "auto" ? cloudHomePlaceRefusal(parseSurface(requested)!) : undefined;
         const options = (await selectableComputers(bot)).filter(option => !browserOnly || option.surface === "browser"), chosen = browserOnly ? undefined : chosenPlace(store.taskByThread(bot.id, internalCapability.threadId), bot.computer);
@@ -12932,6 +13014,24 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       // The turn's capability names its Boat; the Boat credential stays here.
       if (await dispatchRoutes([savedSteps.journalRoutes({ capability: internalCapability, readBody: readInternalBody }), createAppFindRoute({ host: appSuggestions, botId: internalSender.id, readBody: readInternalBody, bot: (botId) => { const bot = connectorThread(botId, internalCapability.threadId)?.bot; return bot && bot.composio !== false && composio.configured(cfg) ? bot : null; }, refusal: (slug) => managedConnectorUnavailableReason(composio.connectionMode(cfg), slug) ?? managedPolicy.appRefusal(slug) ?? teamConnections.connectRefusal(internalCapability, [slug]) })], { req, res, url, path, method, auth, json, readBody })) return; if (method === "POST" && path === "/api/internal/computer/mcp") {
         const body = await readInternalBody();
+        if (internalCapability.remoteDesktop) {
+          const turn = remoteDesktopTurns.get(internalCapability.threadId);
+          if (turn?.generation !== internalCapability.generation || !configuredRemoteDesktop()) return json(res, 403, { error: "The remote desktop is unavailable." });
+          const active = () => {
+            requireActiveInternalCapability();
+            if (!configuredRemoteDesktop() || computerToolsRefusal(store.bot(internalCapability.botId)?.toolScope, "works-on", internalSender.name)) {
+              throw new Error("Remote desktop access is no longer available.");
+            }
+          };
+          const gate = () => computerCallGate(internalCapability, callSignal);
+          const result = turn.desktop instanceof RemoteCuaDesktop
+            ? await turn.desktop.rpc(body, { active, signal: callSignal, gate: async () => {
+              const state = await gate();
+              return state.held ? controlRefusal(state) : undefined;
+            } })
+            : await remoteDesktopRpc(body, { desktop: turn.desktop, active, signal: callSignal, gate });
+          return json(res, 200, { result });
+        }
         if (internalCapability.boxId === undefined) return json(res, 403, { error: "this turn has no cloud computer" });
         const abort = new AbortController();
         res.once("close", () => { if (!res.writableEnded) abort.abort(); });

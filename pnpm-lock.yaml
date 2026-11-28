@@ -142,6 +142,9 @@ importers:
       remark-math:
         specifier: ^6.0.0
         version: 6.0.0
+      rfb2:
+        specifier: 1.1.0
+        version: 1.1.0
       shiki:
         specifier: ^4.4.3
         version: 4.4.3
@@ -4957,6 +4960,10 @@ packages:
   retry@0.12.0:
     resolution: {integrity: sha512-9LkiTwjUh6rT555DtE9rTX+BKByPfrMzEAtnlEtdEwr3Nkffwiihqe2bWADg+OQRjt9gl6ICdmB/ZFDCGAtSow==}
     engines: {node: '>= 4'}
+
+  rfb2@1.1.0:
+    resolution: {integrity: sha512-Cwhy/yIWli6akZ28racdIBoYKhLW8YQ2+C/m7eNZ61oNtZhPQN4EZLmwDyvX14oDmksQENXUfmQWE6kqj0NB8A==}
+    engines: {node: '>=22.12.0'}
 
   rimraf@2.6.3:
     resolution: {integrity: sha512-mwqeW5XsA2qAejG46gYdENaxXjx9onRNCfn7L0duuP4hCuTIi/QO7PDK07KJfp1d+izWPrzEJDcSqBa0OZQriA==}
@@ -10512,6 +10519,8 @@ snapshots:
       lowercase-keys: 2.0.0
 
   retry@0.12.0: {}
+
+  rfb2@1.1.0: {}
 
   rimraf@2.6.3:
     dependencies:

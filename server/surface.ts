@@ -9,7 +9,7 @@ export type { Surface, PlaceSource };
 /** The bot's "Works on" setting; undefined = Auto. */
 export type Destination = Surface | "off" | undefined;
 
-export type ComputerWant = "cloud" | "vm" | "local" | "off" | undefined;
+export type ComputerWant = Exclude<Surface, "browser"> | "off" | undefined;
 
 export interface MountedSurfaces {
   computer: Surface | null;
@@ -25,14 +25,14 @@ export interface SurfacePlan {
   botOpened?: true;
 }
 
-const SURFACES: ReadonlySet<string> = new Set(["cloud", "vm", "local", "browser"]);
+const SURFACES: ReadonlySet<string> = new Set(["cloud", "vm", "local", "browser", "remote"]);
 
 export function parseSurface(value: unknown): Surface | undefined {
-  // SAFETY: the set membership check is the narrowing; only the four literals pass.
+  // SAFETY: the set membership check is the narrowing.
   return typeof value === "string" && SURFACES.has(value) ? (value as Surface) : undefined;
 }
 
-export function surfaceOfComputerKind(kind: "box" | "vps" | "vm" | "local" | null): Surface | null {
+export function surfaceOfComputerKind(kind: "box" | "vps" | "vm" | "local" | "remote" | null): Surface | null {
   if (kind === "box" || kind === "vps") return "cloud";
   return kind;
 }
@@ -168,6 +168,8 @@ export function surfaceLabel(surface: Surface): string {
       return "this computer";
     case "browser":
       return "the built-in browser";
+    case "remote":
+      return "the remote desktop";
   }
 }
 
@@ -208,7 +210,7 @@ export function whereWorksControl(bot: string): string {
 
 /** Each place as the person's Screen panel names it. */
 const PLACE_NAMES: Record<Surface, string> = {
-  cloud: "its Cloud desktop", vm: "its Private desktop", local: "This computer", browser: "the built-in Browser",
+  cloud: "its Cloud desktop", vm: "its Private desktop", local: "This computer", browser: "the built-in Browser", remote: "the Remote desktop",
 };
 
 /** What a bot says and does when work needs this computer's own files but the turn works elsewhere. `canSelect`: this
@@ -318,6 +320,9 @@ export function surfacePrompt(
     text = mounted.browser
       ? ` Two surfaces are mounted this turn: the built-in browser (the browser server's browser_navigate, browser_snapshot, browser_click, browser_fill and friends) and this computer (the computer server's tools). Web tasks → the built-in browser. Desktop apps, files and shell → this computer tools. ${BOTH_IN_ONE_TASK} If you need the user to sign in, say which surface — the Browser tab or this computer.${YOUR_COMPUTER_BESIDE_BROWSER}`
       : YOUR_COMPUTER_ALONE;
+  } else if (mounted.computer === "remote") {
+    text = " The remote desktop is the assigned screen for this turn. Use its computer tools to inspect and operate the remote screen. If available, use the driver’s window and accessibility tools to target desktop controls. The local shell and file tools reach the server's files." +
+      (mounted.browser ? ` Your built-in Browser is also available and may have different sign-ins. ${BOTH_IN_ONE_TASK}` : "");
   } else if (computer && mounted.browser) {
     // The two browsers usually share no cookies: "Web tasks → the built-in browser" alone sent a bot whose site was
     // signed in on the computer to a signed-out tab, where it asked the person to sign in again.

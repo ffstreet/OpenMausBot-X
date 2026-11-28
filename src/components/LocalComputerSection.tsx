@@ -65,7 +65,7 @@ interface Status {
 export interface LocalVmInventoryInstance {
   botId: string;
   name: string;
-  destination: "auto" | "cloud" | "vm" | "local" | "browser" | "off";
+  destination: "auto" | "cloud" | "vm" | "local" | "browser" | "remote" | "off";
   container: "running" | "stopped";
   ready: boolean;
   managed: boolean;
@@ -133,6 +133,7 @@ const destinationLabelKeys: Record<LocalVmInventoryInstance["destination"], Loca
   cloud: "place.cloud",
   vm: "vm.dest.vm",
   local: "vm.dest.local",
+  remote: "place.remote",
   browser: "vm.dest.browser",
   off: "vm.dest.off",
 };

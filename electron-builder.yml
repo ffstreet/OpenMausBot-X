@@ -122,6 +122,8 @@ mac:
     # ${arch} resolves per built arch — each bundle carries its own natives
     - from: dist-native/${arch}/cua-driver
       to: cua-driver
+    - from: dist-native/${arch}/macos-desktop
+      to: macos-desktop
     - from: dist-native/${arch}/cua-sdk
       to: cua-sdk
     - from: dist-native/cloudflared/darwin-${arch}/cloudflared

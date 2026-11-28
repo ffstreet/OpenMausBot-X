@@ -28,6 +28,25 @@ function host(platform: NodeJS.Platform, files: string[], options: Partial<Chrom
 const managed = { managed: true };
 
 describe("which Chrome the bots' browser runs", () => {
+  it("uses Brave when Chrome is absent and supports an explicitly named Brave executable", () => {
+    const brave = "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser";
+    expect(resolveChromePlan(host("darwin", [brave]), managed))
+      .toEqual({ kind: "chrome", chrome: { path: brave, source: "brave" }, fallback: chromeForTestingPin("darwin", "arm64") });
+    expect(resolveChromePlan(host("darwin", [MAC_CHROME, brave]), managed))
+      .toMatchObject({ kind: "chrome", chrome: { path: MAC_CHROME, source: "installed" } });
+    expect(resolveChromePlan(host("darwin", [MAC_CHROME, brave], { env: { OMB_CHROME_PATH: brave } }), managed))
+      .toEqual({ kind: "chrome", chrome: { path: brave, source: "named" }, fallback: null });
+  });
+
+  it("finds an installed Brave Browser on Windows and Linux", () => {
+    const win = "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe";
+    const linux = "/usr/local/bin/brave-browser-stable";
+    expect(resolveChromePlan(host("win32", [win], { env: { ProgramFiles: "C:\\Program Files" } }), managed))
+      .toMatchObject({ kind: "chrome", chrome: { path: win, source: "brave" } });
+    expect(resolveChromePlan(host("linux", [linux], { env: { PATH: "/usr/local/bin" } }), managed))
+      .toMatchObject({ kind: "chrome", chrome: { path: linux, source: "brave" } });
+  });
+
   it("is the installed Google Chrome on a Mac, found through LaunchServices first", () => {
     expect(resolveChromePlan(host("darwin", [MAC_CHROME]), managed)).toEqual({ kind: "chrome", chrome: { path: MAC_CHROME, source: "installed" }, fallback: chromeForTestingPin("darwin", "arm64") });
     const elsewhere = "/Volumes/Apps/Google Chrome.app";

@@ -1,4 +1,4 @@
-import type { Surface } from "./surface.ts";
+import { parseSurface, type Surface } from "./surface.ts";
 
 export interface ComputerOption {
   surface: Surface;
@@ -12,7 +12,7 @@ export interface ComputerOption {
  * its own is not a choice, and Auto or Off chooses no place. */
 export function chosenPlace(task: { surface?: Surface; surfaceSource?: "user" | "auto" } | undefined, worksOn: string | undefined): Surface | undefined {
   if (task?.surface && task.surfaceSource !== "auto") return task.surface;
-  return worksOn === "cloud" || worksOn === "vm" || worksOn === "local" || worksOn === "browser" ? worksOn : undefined;
+  return parseSurface(worksOn);
 }
 
 /** `startsOnFirstCall`: the turn's first computer call creates or wakes it, so it is this turn's before it is up, and
@@ -32,7 +32,7 @@ export function pickComputer<T extends ComputerOption>(
   const option = requested !== "auto" ? options.find((candidate) => candidate.surface === requested)
     : kept ?? options.find(isCurrent)
       ?? options.find((candidate) => candidate.ready && candidate.surface === "vm")
-      ?? options.find((candidate) => candidate.ready)
+      ?? options.find((candidate) => candidate.ready && candidate.surface !== "remote")
       ?? options.find((candidate) => candidate.available && candidate.surface === "vm")
       ?? options.find((candidate) => candidate.canStart)
       ?? options.find((candidate) => candidate.canCreate);

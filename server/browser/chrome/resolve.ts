@@ -8,7 +8,7 @@ import { posix, resolve, win32 } from "node:path";
 
 import { chromeForTestingExecutable, chromeForTestingPin, type ChromeForTestingPin } from "./install.ts";
 
-export type ChromeSource = "installed" | "downloaded" | "named" | "agent-browser";
+export type ChromeSource = "installed" | "downloaded" | "named" | "agent-browser" | "brave";
 
 export interface FoundChrome { path: string; source: ChromeSource }
 
@@ -81,6 +81,28 @@ export function installedGoogleChrome(host: ChromeHost): string | null {
   return candidates.find((candidate) => host.exists(candidate)) ?? null;
 }
 
+export function installedBrave(host: ChromeHost): string | null {
+  const { join } = paths(host.platform);
+  const candidates: string[] = [];
+  if (host.platform === "darwin") {
+    const registered = host.appForBundleId("com.brave.Browser");
+    const appPaths = [registered, "/Applications/Brave Browser.app", join(host.home, "Applications/Brave Browser.app")];
+    for (const appPath of appPaths) {
+      if (appPath) candidates.push(join(appPath, "Contents/MacOS/Brave Browser"));
+    }
+  } else if (host.platform === "win32") {
+    for (const root of [host.env.ProgramFiles, host.env["ProgramFiles(x86)"], host.env.LOCALAPPDATA]) {
+      if (root) candidates.push(join(root, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"));
+    }
+  } else if (host.platform === "linux") {
+    candidates.push("/opt/brave.com/brave/brave-browser");
+    for (const directory of linuxPath(host)) {
+      candidates.push(join(directory, "brave-browser"), join(directory, "brave-browser-stable"));
+    }
+  }
+  return candidates.find((candidate) => host.exists(candidate)) ?? null;
+}
+
 /** Machine policies only: a managed machine runs Chrome for Testing in profiles of OMB's own instead. */
 export function chromePolicyManaged(host: ChromeHost): boolean {
   const { basename, join } = paths(host.platform);
@@ -146,6 +168,8 @@ export function resolveChromePlan(host: ChromeHost, engine: ChromeEngine | null,
   const pin = linuxDesktop ? null : chromeForTestingPin(platform, host.arch);
   const installed = installedGoogleChrome(host) ?? (linuxDesktop ? linuxChromeOnPath(host) : null);
   if (installed && !chromePolicyManaged(host)) return { kind: "chrome", chrome: { path: installed, source: "installed" }, fallback: pin };
+  const brave = !installed && !options.downloading ? installedBrave(host) : null;
+  if (brave) return { kind: "chrome", chrome: { path: brave, source: "brave" }, fallback: pin };
   if (linuxDesktop) return installed ? { kind: "legacy", reason: "Google Chrome here is managed by an organization" } : { kind: "legacy", reason: "Google Chrome is not installed", noChrome: true };
   const own = agentBrowserChrome(host);
   if (own) return { kind: "chrome", chrome: { path: own, source: "agent-browser" }, fallback: null };

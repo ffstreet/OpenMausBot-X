@@ -365,7 +365,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         } else if (parseSurface(body.surface)) {
           patch.surface = parseSurface(body.surface);
           patch.surfaceSource = "user";
-        } else return json(res, 400, { error: "surface must be cloud, vm, local, browser, or null to follow the bot" });
+        } else return json(res, 400, { error: "surface must be cloud, vm, local, browser, remote, or null to follow the bot" });
       }
       if (body.pinnedMessageId !== undefined) {
         if (body.pinnedMessageId === null || body.pinnedMessageId === "") patch.pinnedMessageId = undefined;

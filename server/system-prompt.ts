@@ -118,10 +118,10 @@ export function buildSystemPrompt(
 }
 
 // "box" is Boat's persisted kind literal.
-export type ComputerPromptKind = "vm-private" | "vm-shared" | "box" | "vps" | "local";
+export type ComputerPromptKind = "vm-private" | "vm-shared" | "box" | "vps" | "local" | "remote";
 
 export type ComputerPromptKindInput = {
-  kind: "vm" | "box" | "vps" | "local" | null;
+  kind: "vm" | "box" | "vps" | "local" | "remote" | null;
   vmPrivate: boolean;
 };
 
@@ -130,6 +130,7 @@ export function resolveComputerPromptKind(input: ComputerPromptKindInput): Compu
   if (input.kind === "box") return "box";
   if (input.kind === "vps") return "vps";
   if (input.kind === "local") return "local";
+  if (input.kind === "remote") return "remote";
   return null;
 }
 
@@ -144,6 +145,7 @@ export const SANDBOX_DESKTOP_INPUT =
   " On this desktop, read a window with get_window_state before acting on it and take x,y from that window's own screenshot. Pass delivery_mode \"foreground\" for keys, typing, scrolling and pixel clicks: background input is not available here, and foreground moves focus only inside this desktop, never on the user's own screen.";
 
 const COMPUTER_PARAGRAPH: Record<ComputerPromptKind, string> = {
+  remote: " You have a remote desktop with screenshot, mouse and keyboard tools. Ask the user to sign in on that desktop when a human-only step is required. Inspect the screen before and after acting.",
   "vm-private":
     " You have your own isolated Cua sandbox: a Linux desktop in a container reserved for this bot. Only /home/cua/workspace is durable; save downloads, repositories, working files, and browser profiles there because everything else inside the VM is disposable. No folder of the person's own computer is mounted here, so their files (C:\\Users\\…, /Users/…, Desktop, Documents, OneDrive) are reached only on This computer. Run every command with vm_exec, which returns the exit code and the output as text; do not type commands into a terminal window and read screenshots. Create files there with vm_exec too (a shell heredoc or a script it runs); your host file tools cannot reach the VM. To give the user a file you made there (a report, image, audio, video, spreadsheet or slides), call attach_file with its path once it is saved; it reports an error if the file is missing. A path inside the VM cannot be opened from chat, so do not paste one as a link. Use the computer tools for the desktop, accessibility and windows. Inspect the desktop state before acting, prefer accessibility targets over raw coordinates, and work carefully." + SANDBOX_DESKTOP_INPUT,
   "vm-shared":

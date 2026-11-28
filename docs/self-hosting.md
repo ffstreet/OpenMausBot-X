@@ -563,6 +563,28 @@ across code changes. To pick up the current ones, rebuild with a new tag:
 docker compose build --build-arg CHROME_CACHE_TAG=$(date +%F) omb && docker compose up -d
 ```
 
+## Using a remote desktop
+
+On a personal server, set `OMB_REMOTE_CUA_SSH_HOST` to an SSH alias for a
+Mac with `CuaDriver.app` installed. The SSH account should be the macOS user
+signed in to the desktop, with Accessibility and Screen Recording already
+allowed for CuaDriver. The server's SSH client must be able to sign in without
+prompting and must have the Mac's verified host key in its known-hosts file.
+Set `OMB_REMOTE_CUA_SSH_CONFIG` to the absolute path of a dedicated OpenSSH
+configuration if the server runs with a different home or SSH setup.
+
+Restart the server and choose **Remote desktop** under the bot's **Works on**
+setting or in the chat's computer picker. The bot can inspect windows and
+accessibility elements, take screenshots and send desktop input. The driver
+runs on the remote Mac. The server carries its tool calls over SSH.
+
+For a desktop that exposes VNC, set `OMB_REMOTE_DESKTOP_PORT` to a dedicated
+loopback port forwarded over a trusted tunnel to that desktop. Set
+`OMB_REMOTE_DESKTOP_CREDENTIALS_FILE` to the absolute path of a private JSON
+file owned by the server account, with a `password` and an optional
+`username`. In this mode the bot has screenshots and keyboard and pointer
+input. When the CUA SSH host is configured, it takes precedence over VNC.
+
 ## Running on a container platform (Railway, Render, Kubernetes, Cloud Run)
 
 These platforms run the image's own command, with no `--init`, and usually

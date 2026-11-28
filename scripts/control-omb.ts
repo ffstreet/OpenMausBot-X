@@ -301,6 +301,8 @@ export async function launchVerificationServer(
   boatFixtureApi?: string,
   /** Programmatic web UI qualification against the fixture's static server. */
   staticDir?: string,
+  /** Programmatic tests only: an isolated VNC server or an explicitly selected SSH test desktop. */
+  remoteDesktop?: { port: number; credentialsFile: string } | { sshHost: string; sshConfigFile: string },
 ): Promise<VerificationServer> {
   if (boatFixtureApi) {
     if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(boatFixtureApi)) {
@@ -398,6 +400,14 @@ export async function launchVerificationServer(
   });
   if (boatFixtureApi) childEnv.OMB_BOAT_API = boatFixtureApi;
   if (staticDir) childEnv.OMB_STATIC_DIR = staticDir;
+  if (remoteDesktop && "sshHost" in remoteDesktop) {
+    childEnv.OMB_REMOTE_CUA_SSH_HOST = remoteDesktop.sshHost;
+    childEnv.OMB_REMOTE_CUA_SSH_CONFIG = remoteDesktop.sshConfigFile;
+    childEnv.OMB_EXTRA_PATH = [childEnv.OMB_EXTRA_PATH, "/usr/bin"].filter(Boolean).join(delimiter);
+  } else if (remoteDesktop) {
+    childEnv.OMB_REMOTE_DESKTOP_PORT = String(remoteDesktop.port);
+    childEnv.OMB_REMOTE_DESKTOP_CREDENTIALS_FILE = remoteDesktop.credentialsFile;
+  }
   const child = spawn(process.execPath, verificationServerArgs(childEnv), {
     cwd: ROOT,
     env: childEnv,

@@ -1,8 +1,11 @@
-// Read-only end-to-end smoke for the staged, packaged CUA path: native SDK
-// host -> private embedded daemon -> official stdio MCP proxy -> desktop frame.
+// Read-only smoke of the staged macOS desktop tool path. --tools-only checks
+// the handshake in a session without Screen Recording for the test process.
 import { spawn } from "node:child_process";
+import { release } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import capabilities from "../electron/capabilities.cjs";
+import { startMacDesktop } from "../electron/macos-desktop.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // Staging is per-arch; default to the host arch, the only one whose native SDK
@@ -12,23 +15,30 @@ const resources = process.env.OMB_CUA_RESOURCES ?? join(root, "dist-native", hos
 process.env.OPENMAUSBOT_CUA_SDK_LIBRARY = join(resources, "cua-sdk/native/libcua_driver_sdk.dylib");
 process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED = "0";
 const sdk = pathToFileURL(join(resources, "cua-sdk/cua-sdk.mjs")).href;
-const binary = join(resources, "cua-driver");
-const { EmbeddedCuaDriverHost } = await import(sdk);
-const host = new EmbeddedCuaDriverHost(binary, "com.openmausbot.app");
+let stop;
 let proxy;
 
 try {
-  const connection = await host.start();
-  proxy = spawn(connection.mcp.command, connection.mcp.args, {
-    env: {
-      ...process.env,
-      ...Object.fromEntries(connection.mcp.environment.map(({ name, value }) => [name, value])),
-      CUA_DRIVER_EMBEDDED: "1",
-      CUA_DRIVER_HOST_BUNDLE_ID: "com.openmausbot.app",
-      CUA_DRIVER_RS_TELEMETRY_ENABLED: "0",
-    },
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+  if (capabilities.usesMacDesktop(process.platform, release())) {
+    const host = await startMacDesktop(join(resources, "macos-desktop"), new AbortController().signal);
+    stop = host.stop;
+    proxy = spawn(host.connection.mcpCommand, host.connection.mcpArgs, { stdio: ["pipe", "pipe", "pipe"] });
+  } else {
+    const { EmbeddedCuaDriverHost } = await import(sdk);
+    const host = new EmbeddedCuaDriverHost(join(resources, "cua-driver"), "com.openmausbot.app");
+    stop = async () => { await host.stop().catch(() => {}); host.uniffiDestroy(); };
+    const connection = await host.start();
+    proxy = spawn(connection.mcp.command, connection.mcp.args, {
+      env: {
+        ...process.env,
+        ...Object.fromEntries(connection.mcp.environment.map(({ name, value }) => [name, value])),
+        CUA_DRIVER_EMBEDDED: "1",
+        CUA_DRIVER_HOST_BUNDLE_ID: "com.openmausbot.app",
+        CUA_DRIVER_RS_TELEMETRY_ENABLED: "0",
+      },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+  }
   const pending = new Map();
   let buffer = "";
   let nextId = 1;
@@ -71,13 +81,16 @@ try {
   const listed = await rpc("tools/list");
   const tool = listed.tools.find(({ name }) => name === "get_desktop_state");
   if (!tool) throw new Error("CUA MCP did not expose get_desktop_state");
-  const captured = await rpc("tools/call", { name: tool.name, arguments: {} });
-  if (captured.isError) throw new Error(captured.content?.[0]?.text ?? "CUA capture failed");
-  const images = (captured.content ?? []).filter((item) => item.type === "image");
-  if (!images.length || !images[0].data) throw new Error("CUA returned no desktop image");
-  console.log(`CUA package smoke passed: ${listed.tools.length} tools, ${images[0].mimeType}`);
+  if (process.argv.includes("--tools-only")) {
+    console.log(`CUA tools smoke passed: ${listed.tools.length} tools`);
+  } else {
+    const captured = await rpc("tools/call", { name: tool.name, arguments: {} });
+    if (captured.isError) throw new Error(captured.content?.[0]?.text ?? "CUA capture failed");
+    const images = (captured.content ?? []).filter((item) => item.type === "image");
+    if (!images.length || !images[0].data) throw new Error("CUA returned no desktop image");
+    console.log(`CUA package smoke passed: ${listed.tools.length} tools, ${images[0].mimeType}`);
+  }
 } finally {
   proxy?.kill();
-  await host.stop().catch(() => {});
-  host.uniffiDestroy();
+  await stop?.();
 }

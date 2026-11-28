@@ -22,6 +22,7 @@ const WHERE = {
   vm: "signIn.where.vm",
   cloud: "signIn.where.cloud",
   local: "signIn.where.local",
+  remote: "place.remote",
   host: "signIn.where.host",
 } as const;
 

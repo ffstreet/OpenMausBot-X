@@ -243,7 +243,7 @@ export interface Task extends Pick<WireTask, "heldUnread" | "private" | "shared"
   unread?: boolean;
   lastReadMessageId?: string;
   pinnedMessageId?: string;
-  surface?: "cloud" | "vm" | "local" | "browser";
+  surface?: "cloud" | "vm" | "local" | "browser" | "remote";
   surfaceAuto?: true;
   openedBy?: ThreadOpener;
   closedBy?: ThreadCloser;
@@ -301,7 +301,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
   activity?: "working" | "waiting-on-you" | "idle" | "no-signal" | "dead" | "parked.computer";
   turnStartedAt?: number | null;
   modelSelection: ModelSelection;
-  computer?: "cloud" | "vm" | "local" | "browser" | "off";
+  computer?: "cloud" | "vm" | "local" | "browser" | "remote" | "off";
   cloudBackend?: CloudBackend;
   autoStartVps?: boolean;
   vpsAlias?: string;

@@ -56,7 +56,7 @@ export function placeFacts(input: {
   bot: Pick<Bot, "name" | "modelSelection" | "toolScope" | "cloudBackend">;
   place: PlaceFacts["place"];
   seat: PlaceSeat;
-  config: (FeatureFlagConfig & Pick<ConfigStatus, "box">) | null | undefined;
+  config: (FeatureFlagConfig & Pick<ConfigStatus, "box" | "remoteDesktopConfigured">) | null | undefined;
   instances: InstanceInfo[];
   local?: PlaceFacts["local"];
   computer?: PlaceFacts["computer"];
@@ -77,6 +77,7 @@ export function placeFacts(input: {
     role: seat.role,
     mode: seat.mode,
     ...(input.local ? { local: input.local } : {}),
+    ...(input.place === "remote" ? { remoteConfigured: config?.remoteDesktopConfigured === true } : {}),
     ...(input.computer ? { computer: input.computer } : {}),
     ...(input.teamComputer ? { teamComputer: input.teamComputer } : {}),
   };
@@ -93,7 +94,7 @@ export function placeRowViewFor(row: PlaceRow, seat: PlaceSeat, worksOnLabel?: s
 
 export function placeBlocked(view: PlaceView): boolean {
   return view.state === "cc-cannot" || view.state === "cc-on-my-cloud" || view.state === "browser-off" || view.state === "browser-cannot"
-    || view.state === "vm-cannot" || view.state === "local-unavailable";
+    || view.state === "vm-cannot" || view.state === "local-unavailable" || view.state === "remote-unavailable";
 }
 
 export function placeHasIssue(view: PlaceView): boolean {
@@ -177,6 +178,7 @@ export const SIMPLE_PLACE_LABEL = {
 } as const satisfies Record<string, LocaleKey>;
 
 export function worksOnSimpleLabel(computer: Bot["computer"], platform: DesktopCapabilities["host"]["platform"]): string {
+  if (computer === "remote") return t("place.remote");
   if (computer === "local") return t(platform === "darwin" ? "computer.simple.dest.thisMac" : "computer.simple.dest.thisPc");
   return t(SIMPLE_PLACE_LABEL[computer ?? "auto"]);
 }

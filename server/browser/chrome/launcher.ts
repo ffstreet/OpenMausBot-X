@@ -32,6 +32,7 @@ const SOURCES: Record<FoundChrome["source"], string> = {
   downloaded: "downloaded",
   named: "named by OMB_CHROME_PATH or AGENT_BROWSER_EXECUTABLE_PATH",
   "agent-browser": "installed by agent-browser",
+  brave: "installed",
 };
 
 const megabytes = (bytes: number) => Math.round(bytes / 1_048_576);
@@ -347,6 +348,8 @@ export class ChromeLauncher implements BrowserLaunch {
 }
 
 function product(chrome: FoundChrome, identity?: ChromeIdentity): string {
+  if (chrome.source === "brave" || identity?.userAgentMetadata.brands.some(({ brand }) => brand === "Brave")
+    || /(?:^|[\\/])brave(?: browser|-browser(?:-stable)?|\.exe)$/iu.test(chrome.path)) return "Brave Browser";
   if (identity?.userAgentMetadata.brands.some(({ brand }) => brand === "Google Chrome")) return "Google Chrome";
   if (chrome.source === "installed") return "Google Chrome";
   return chrome.source === "downloaded" || /for Testing|chrome-(?:linux|mac|win)/iu.test(chrome.path) ? "Chrome for Testing" : "Chromium";

@@ -66,7 +66,7 @@ export interface ModelSelection {
 export type CloudBackend = "box" | "vps";
 
 /** A place a bot can act. `cloud` covers both cloud backends. */
-export type Surface = "cloud" | "vm" | "local" | "browser";
+export type Surface = "cloud" | "vm" | "local" | "browser" | "remote";
 
 export const MAUS_COLOR_NAMES = [
   "green", "blue", "red", "orange", "purple", "cyan", "pink",

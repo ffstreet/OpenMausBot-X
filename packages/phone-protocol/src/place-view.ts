@@ -4,7 +4,7 @@
 // English mirrors src/locales/en.json `place.*` exactly (a test holds them
 // together): the server has no i18n.
 
-export type Place = "cloud" | "vm" | "local" | "browser";
+export type Place = "cloud" | "vm" | "local" | "browser" | "remote";
 
 /** Every state a place can be in. cc-* is the cloud computer. */
 export const PLACE_STATES = [
@@ -14,6 +14,7 @@ export const PLACE_STATES = [
   "cc-on-my-cloud", "cc-needs-key", "vps",
   "browser", "browser-off", "browser-cannot",
   "local", "local-unavailable", "vm", "vm-cannot", "place-failed",
+  "remote", "remote-unavailable",
   "off",
 ] as const;
 export type PlaceState = (typeof PLACE_STATES)[number];
@@ -109,6 +110,7 @@ export interface PlaceFacts {
   teamComputer?: string;
   /** This computer can be picked; `reason` says why not. */
   local?: { ready: boolean; reason?: string };
+  remoteConfigured?: boolean;
   /** A refusal already read from a failed start (cloudRefusal). */
   refusal?: { state: PlaceState; params: PlaceParams };
 }
@@ -170,6 +172,10 @@ export const PLACE_EN = {
   "place.view.browserCannot.line": "{model} can't use the built-in browser.",
   "place.view.local.short": "Your files and apps",
   "place.view.local.line": "{bot} can use your files and apps here.",
+  "place.view.remote.short": "Remote desktop",
+  "place.view.remote.line": "{bot} can see and operate the configured remote desktop.",
+  "place.view.remoteUnavailable.short": "Remote desktop unavailable",
+  "place.view.remoteUnavailable.line": "The remote desktop needs a connection and a model with desktop tools enabled.",
   "place.view.localUnavailable.short": "Can't use it yet",
   "place.view.localUnavailable.line": "{reason}",
   "place.view.vm.short": "Can't see your files",
@@ -262,6 +268,8 @@ const STATE: Record<PlaceState, { key: string; action: PlaceActionId | null }> =
   "browser-off": { key: "browserOff", action: "turn-on-browser" },
   "browser-cannot": { key: "browserCannot", action: "choose-model" },
   local: { key: "local", action: null },
+  remote: { key: "remote", action: null },
+  "remote-unavailable": { key: "remoteUnavailable", action: null },
   "local-unavailable": { key: "localUnavailable", action: null },
   vm: { key: "vm", action: "open-vm-settings" },
   "vm-cannot": { key: "vmCannot", action: "choose-model" },
@@ -323,6 +331,9 @@ export function placeState(facts: PlaceFacts): { state: PlaceState; params: Plac
   }
   if (facts.place === "vm") {
     return facts.engine.computer ? { state: "vm", params: { bot } } : { state: "vm-cannot", params: { bot, model } };
+  }
+  if (facts.place === "remote") {
+    return { state: facts.remoteConfigured && facts.engine.computer && facts.toolsAllowComputer ? "remote" : "remote-unavailable", params: { bot } };
   }
   // On the person's own server (VPS) or on Boat, one rule for both.
   const vps = facts.backend === "vps";

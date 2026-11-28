@@ -78,11 +78,16 @@ function linuxLocalControlSupport(platform, env, { hyprlandPlugin } = {}) {
   });
 }
 
-/** macOS 14 and older (Darwin before 24): the driver links ScreenCaptureKit classes added in 14 and 15 and fails to load, so it is never tried there. */
-function macDriverUnsupported(platform, release) {
+function macDesktopUnsupported(platform, release) {
   const darwinMajor = Number(String(release).split(".")[0]);
-  if (platform !== "darwin" || !darwinMajor || darwinMajor >= 24) return null;
-  return { reasonCode: "macos-version-unsupported", reason: "Local desktop control needs macOS 15 Sequoia or later." };
+  if (platform !== "darwin" || !darwinMajor || darwinMajor >= 21) return null;
+  return { reasonCode: "macos-version-unsupported", reason: "Local desktop control needs macOS 12 Monterey or later." };
+}
+
+/** The bundled CUA Driver links ScreenCaptureKit classes that require macOS 15. */
+function usesMacDesktop(platform, release) {
+  const major = Number(String(release).split(".")[0]);
+  return platform === "darwin" && major >= 21 && major < 24;
 }
 
 /** Computer control's helper is gone, or the system refused to run it: access denied (os error 5), or Windows Security
@@ -101,7 +106,7 @@ function localComputerReady(platform, connection) {
     connection.mcpEnv && typeof connection.mcpEnv === "object" && !Array.isArray(connection.mcpEnv) &&
     Object.values(connection.mcpEnv).every((value) => typeof value === "string");
   if (platform === "darwin") {
-    return Boolean(validLegacyConnection && (connection.mode === "embedded" || connection.mode === "standalone"));
+    return Boolean(validLegacyConnection && (connection.mode === "embedded" || connection.mode === "standalone" || connection.mode === "macos-desktop"));
   }
   if (platform === "win32") {
     return Boolean(validLegacyConnection && connection.mode === "embedded");
@@ -271,6 +276,7 @@ module.exports = {
   linuxLocalControlSupport,
   linuxSession,
   localComputerReady,
-  macDriverUnsupported,
+  macDesktopUnsupported,
+  usesMacDesktop,
   nativeDesktopActions,
 };

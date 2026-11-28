@@ -7,7 +7,8 @@ const {
   linuxLocalControlSupport,
   linuxSession,
   localComputerReady,
-  macDriverUnsupported,
+  macDesktopUnsupported,
+  usesMacDesktop,
   nativeDesktopActions,
 } = require("./capabilities.cjs");
 const readyConnection = (mode = "embedded") => ({
@@ -389,21 +390,24 @@ describe("desktop capabilities", () => {
 });
 
 describe("Mac driver support", () => {
-  it("names macOS 14 and older as too old for the driver, before it is loaded", () => {
-    const tooOld = { reasonCode: "macos-version-unsupported", reason: "Local desktop control needs macOS 15 Sequoia or later." };
-    expect(macDriverUnsupported("darwin", "21.6.0")).toEqual(tooOld);
-    expect(macDriverUnsupported("darwin", "20.6.0")).toEqual(tooOld);
-    expect(macDriverUnsupported("darwin", "23.6.0")).toEqual(tooOld);
-    expect(macDriverUnsupported("darwin", "24.0.0")).toBeNull();
-    expect(macDriverUnsupported("darwin", "25.0.0")).toBeNull();
-    expect(macDriverUnsupported("win32", "10.0.19045")).toBeNull();
-    expect(macDriverUnsupported("darwin", "")).toBeNull();
+  it("uses the compatibility helper on macOS 12 through 14", () => {
+    expect(usesMacDesktop("darwin", "20.6.0")).toBe(false);
+    for (const release of ["21.6.0", "22.6.0", "23.6.0"]) {
+      expect(usesMacDesktop("darwin", release)).toBe(true);
+      expect(macDesktopUnsupported("darwin", release)).toBeNull();
+    }
+    expect(usesMacDesktop("darwin", "24.0.0")).toBe(false);
+    expect(macDesktopUnsupported("darwin", "24.0.0")).toBeNull();
+    expect(macDesktopUnsupported("win32", "10.0.19045")).toBeNull();
+    expect(macDesktopUnsupported("darwin", "")).toBeNull();
+    expect(desktopCapabilities({ platform: "darwin", localConnection: readyConnection("macos-desktop") }).localComputer.available).toBe(true);
+    expect(localComputerReady("win32", readyConnection("macos-desktop"))).toBe(false);
   });
 
   it("keeps the too-old code for the page", () => {
-    const localConnection = { mode: "unavailable", ...macDriverUnsupported("darwin", "21.6.0") };
+    const localConnection = { mode: "unavailable", ...macDesktopUnsupported("darwin", "20.6.0") };
     expect(desktopCapabilities({ platform: "darwin", localConnection }).localComputer).toMatchObject({
-      available: false, reasonCode: "macos-version-unsupported", message: "Local desktop control needs macOS 15 Sequoia or later.",
+      available: false, reasonCode: "macos-version-unsupported", message: "Local desktop control needs macOS 12 Monterey or later.",
     });
   });
 });

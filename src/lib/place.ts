@@ -2,12 +2,14 @@ import { cloudHomeOffersPlace } from "../../shared/cloud-home";
 import { toolSurfaceKind } from "../../shared/tool-surface";
 import type { Bot, Task } from "@/state/store";
 import type { LocaleKey } from "@/locales";
+import type { Place } from "../../shared/place-view";
+export type { Place } from "../../shared/place-view";
 
-export type Place = "cloud" | "vm" | "local" | "browser";
-export const PLACES: readonly Place[] = ["cloud", "vm", "local", "browser"];
+export const PLACES: readonly Place[] = ["cloud", "vm", "local", "remote", "browser"];
 export type EffectivePlace = Place | "auto" | "off";
 
-export function placeOffered(place: Place, config: { cloudHome?: boolean } | null | undefined): boolean {
+export function placeOffered(place: Place, config: { cloudHome?: boolean; remoteDesktopConfigured?: boolean } | null | undefined): boolean {
+  if (place === "remote") return config?.remoteDesktopConfigured === true && !config.cloudHome;
   return !config?.cloudHome || cloudHomeOffersPlace(place);
 }
 
@@ -21,8 +23,8 @@ export function personPin(task?: Pick<Task, "surface" | "surfaceAuto"> | null): 
   return task?.surfaceAuto ? undefined : task?.surface;
 }
 
-export function isComputerPlace(place: EffectivePlace): place is "cloud" | "vm" | "local" {
-  return place === "cloud" || place === "vm" || place === "local";
+export function isComputerPlace(place: EffectivePlace): place is Exclude<Place, "browser"> {
+  return place === "cloud" || place === "vm" || place === "local" || place === "remote";
 }
 
 export function placeLabelKey(place: EffectivePlace): LocaleKey {

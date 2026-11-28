@@ -6,5 +6,5 @@ import type { Surface } from "./wire.ts";
 
 /** Whether a Cloud home offers this place at all. */
 export function cloudHomeOffersPlace(place: Surface): boolean {
-  return place !== "local" && place !== "vm";
+  return place !== "local" && place !== "vm" && place !== "remote";
 }

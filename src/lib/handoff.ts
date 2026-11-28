@@ -20,6 +20,7 @@ const PLACE_LABEL: Record<Surface, LocaleKey> = {
   vm: "handoff.place.computer",
   cloud: "handoff.place.computer",
   local: "handoff.place.computer",
+  remote: "place.remote",
 };
 
 export function handoffPlaceLabel(place: Surface): string {

@@ -26,7 +26,7 @@ const approvalName = (mode: ApprovalMode) => (mode === "custom" ? "Custom" : APP
 
 const COMPUTER = {
   auto: "pick its own computer", cloud: "use a cloud desktop", vm: "use a private desktop on this computer",
-  local: "use this computer's own desktop, as you", browser: "use only the built-in browser", off: "use no computer",
+  local: "use this computer's own desktop, as you", browser: "use only the built-in browser", remote: "use the configured remote desktop", off: "use no computer",
 } as const;
 const onOff = (on: boolean | null) => (on === null ? "follow the app's setting" : on ? "on" : "off");
 const on = (field: boolean | undefined) => field !== false;
@@ -53,7 +53,7 @@ const OTHER = {
   parkDirectMessages: { label: "holding direct messages behind delegated work", value: z.boolean(), shown: onOff, was: (one: BotRecord) => set(one.parkDirectMessages) },
   cacheKeepWarm: { label: "keeping its cache warm", value: z.boolean().nullable(), shown: onOff, was: (one: BotRecord) => one.cacheKeepWarm ?? null },
   autoStartVps: { label: "starting its own server", value: z.boolean(), shown: onOff, was: (one: BotRecord) => set(one.autoStartVps) },
-  computer: { label: "computer", value: z.enum(["auto", "cloud", "vm", "local", "browser", "off"]), shown: (kind: unknown) => COMPUTER[kind as keyof typeof COMPUTER], was: (one: BotRecord) => one.computer ?? "auto" },
+  computer: { label: "computer", value: z.enum(["auto", "cloud", "vm", "local", "browser", "remote", "off"]), shown: (kind: unknown) => COMPUTER[kind as keyof typeof COMPUTER], was: (one: BotRecord) => one.computer ?? "auto" },
 } as const;
 type OtherField = keyof typeof OTHER;
 const toolGroups = z.array(z.enum(TOOL_GROUPS)).max(TOOL_GROUPS.length).optional();

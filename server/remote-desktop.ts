@@ -1,0 +1,228 @@
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
+import { buttons, connect, encodings, Framebuffer, keysymFromChar, keysyms, security, type RfbClient } from "rfb2";
+import type { CloudComputerResult } from "./cloud-computer-tools.ts";
+import { controlRefusal, type ControlState } from "./control-client.ts";
+import { compileToolSchema } from "./mcp-schema-validator.ts";
+
+export type RemoteDesktopConfig = { port: number; credentialsFile: string };
+
+export function remoteDesktopConfig(env: NodeJS.ProcessEnv): RemoteDesktopConfig | undefined {
+  const port = Number(env.OMB_REMOTE_DESKTOP_PORT);
+  const credentialsFile = env.OMB_REMOTE_DESKTOP_CREDENTIALS_FILE?.trim();
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || !credentialsFile || !isAbsolute(credentialsFile)) return;
+  return { port, credentialsFile };
+}
+
+async function readCredentials(path: string): Promise<{ username?: string; password: string }> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > 4096 || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077)))) {
+      throw new Error("The remote desktop credential file must be private and owned by this server's user.");
+    }
+    const bytes = Buffer.alloc(4097);
+    const { bytesRead } = await handle.read(bytes);
+    if (bytesRead === bytes.length) throw new Error("The remote desktop credential file is too large.");
+    const data: unknown = JSON.parse(bytes.subarray(0, bytesRead).toString("utf8"));
+    if (!data || typeof data !== "object" || !("password" in data) || typeof data.password !== "string"
+      || !data.password || data.password.length > 256 || ("username" in data && typeof data.username !== "string")) {
+      throw new Error("The remote desktop credential file is invalid.");
+    }
+    return { password: data.password, ...("username" in data && typeof data.username === "string" && data.username ? { username: data.username } : {}) };
+  } finally {
+    await handle.close();
+  }
+}
+
+function chunk(type: string, data: Buffer) {
+  const payload = Buffer.concat([Buffer.from(type, "ascii"), data]);
+  const header = Buffer.alloc(4);
+  const checksum = Buffer.alloc(4);
+  header.writeUInt32BE(data.length);
+  checksum.writeUInt32BE(crc32(payload));
+  return Buffer.concat([header, payload, checksum]);
+}
+
+function encodePng(frame: Framebuffer) {
+  const { width, height } = frame;
+  const rowBytes = 4 * width;
+  const pixels = frame.toRgba();
+  const rows = Buffer.alloc((rowBytes + 1) * height);
+  for (let y = 0; y < height; y++) pixels.copy(rows, y * (rowBytes + 1) + 1, y * rowBytes, (y + 1) * rowBytes);
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 6;
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(rows, { level: 1 })),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+const dimensionsAllowed = (width: number, height: number) => width > 0 && height > 0 && width * height <= 8_400_000;
+const timeoutMs = 8_000;
+
+export class RemoteDesktop {
+  readonly #target: RemoteDesktopConfig;
+  readonly #life = new AbortController();
+  #queue: Promise<unknown> = Promise.resolve();
+  #client: RfbClient | undefined;
+  #frame: Framebuffer | undefined;
+
+  constructor(target: RemoteDesktopConfig) { this.#target = target; }
+
+  stop() {
+    this.#life.abort();
+    this.#client?.destroy();
+  }
+
+  act<T>(signal: AbortSignal, active: () => void, action: (client: RfbClient, frame: Framebuffer) => Promise<T> | T): Promise<T> {
+    const job = this.#queue.then(async () => {
+      const live = AbortSignal.any([this.#life.signal, signal, AbortSignal.timeout(timeoutMs)]);
+      live.throwIfAborted();
+      active();
+      const { client, frame } = await this.#session(live);
+      live.throwIfAborted();
+      active();
+      const abort = () => client.destroy();
+      live.addEventListener("abort", abort, { once: true });
+      try { return await action(client, frame); }
+      finally { live.removeEventListener("abort", abort); }
+    });
+    this.#queue = job.catch(() => {});
+    return job;
+  }
+
+  async #session(signal: AbortSignal) {
+    if (this.#client?.connected && this.#frame) return { client: this.#client, frame: this.#frame };
+    const credentials = await readCredentials(this.#target.credentialsFile)
+      .catch(() => { throw new Error("The remote desktop credential file is missing, invalid or not private."); });
+    signal.throwIfAborted();
+    // Plain RFB travels only over the operator's loopback forward. Never fall back to an unauthenticated server.
+    const handshake = new AbortController();
+    const cancel = () => handshake.abort();
+    signal.addEventListener("abort", cancel, { once: true });
+    const client = await connect({
+      host: "127.0.0.1", port: this.#target.port, ...credentials,
+      security: credentials.username ? [security.ARD, security.X509Plain] : [security.VNC, security.X509Vnc],
+      encodings: [encodings.zrle, encodings.hextile, encodings.raw, encodings.copyRect, encodings.pseudoDesktopSize],
+      timeout: timeoutMs, signal: handshake.signal, initialUpdate: false, shared: true, maxClipboardBytes: 0,
+    }).catch(() => { throw new Error("The remote desktop could not be reached or authenticated. Check its tunnel and credentials."); })
+      .finally(() => signal.removeEventListener("abort", cancel));
+    client.on("error", () => {});
+    if (!dimensionsAllowed(client.width, client.height)) {
+      client.destroy();
+      throw new Error("The remote desktop display is too large or unavailable.");
+    }
+    const frame = new Framebuffer(client.width, client.height, client.pixelFormat);
+    client.on("rect", (rect) => {
+      if (!dimensionsAllowed(client.width, client.height)) client.destroy();
+      else frame.apply(rect);
+    });
+    this.#client = client;
+    this.#frame = frame;
+    return { client, frame };
+  }
+
+  frame(signal: AbortSignal, active: () => void) {
+    return this.act(signal, active, async (client, frame) => {
+      const updated = client.nextUpdate();
+      client.requestUpdate(false);
+      await updated;
+      if (!client.connected) throw new Error("The remote desktop disconnected before the screenshot.");
+      const png = encodePng(frame);
+      if (png.length > 8_000_000) throw new Error("The remote screenshot is too large. Reduce the remote display resolution.");
+      return { png: png.toString("base64"), format: "png", width: frame.width, height: frame.height };
+    });
+  }
+}
+
+const coordinate = { type: "integer", minimum: 0, maximum: 32767 };
+const tool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = []) =>
+  ({ name, description, inputSchema: { type: "object", properties, required, additionalProperties: false } });
+const xy = { x: coordinate, y: coordinate };
+const directions = { up: buttons.wheelUp, down: buttons.wheelDown, left: buttons.wheelLeft, right: buttons.wheelRight };
+export const REMOTE_DESKTOP_TOOLS = [
+  tool("screenshot", "See the remote desktop at native pixel resolution."),
+  tool("get_screen_size", "Read the remote desktop's width and height."),
+  tool("click", "Click the remote desktop.", { ...xy, button: { enum: ["left", "middle", "right"] } }, ["x", "y"]),
+  tool("move", "Move the pointer on the remote desktop.", xy, ["x", "y"]),
+  tool("drag", "Drag with the left button on the remote desktop.", { ...xy, to_x: coordinate, to_y: coordinate }, ["x", "y", "to_x", "to_y"]),
+  tool("scroll", "Scroll the remote desktop.", { ...xy, direction: { enum: Object.keys(directions) }, amount: { type: "integer", minimum: 1, maximum: 30 } }, ["x", "y", "direction", "amount"]),
+  tool("key_press", "Press a key or shortcut, for example Return, Control_L+a or Super_L+space.", { key: { type: "string", minLength: 1, maxLength: 100 } }, ["key"]),
+  tool("type_text", "Type text into the focused app on the remote desktop.", { text: { type: "string", minLength: 1, maxLength: 4000 } }, ["text"]),
+];
+
+const text = (value: string, isError = false): CloudComputerResult =>
+  ({ content: [{ type: "text", text: value }], ...(isError ? { isError: true } : {}) });
+const validators = new Map(REMOTE_DESKTOP_TOOLS.map(({ name, inputSchema }) => [name, compileToolSchema(inputSchema)]));
+const namedKeys: Readonly<Record<string, number>> = keysyms;
+const keysym = (key: string) => Array.from(key).length === 1 ? keysymFromChar(key) : Object.hasOwn(namedKeys, key) ? namedKeys[key] : undefined;
+const tap = (client: RfbClient, key: number) => { client.keyEvent(key, true); client.keyEvent(key, false); };
+
+function runInput(client: RfbClient, name: string, args: Record<string, unknown>) {
+  if (name === "type_text") {
+    for (const char of String(args.text)) {
+      const key = char === "\n" ? namedKeys.Return : char === "\t" ? namedKeys.Tab : keysymFromChar(char);
+      if (key) tap(client, key);
+    }
+  } else if (name === "key_press") {
+    const keys = String(args.key).split("+").map(keysym);
+    if (keys.length > 8 || !keys.every((key): key is number => typeof key === "number" && key > 0)) throw new Error("Use valid X11 key names for this shortcut.");
+    for (const key of keys) client.keyEvent(key, true);
+    for (const key of keys.reverse()) client.keyEvent(key, false);
+  } else {
+    const point = (x: unknown, y: unknown): [number, number] => {
+      if (typeof x !== "number" || typeof y !== "number" || x >= client.width || y >= client.height) throw new Error("The point is outside the remote desktop. Take a fresh screenshot.");
+      return [x, y];
+    };
+    const from = point(args.x, args.y);
+    if (name === "move") client.pointerEvent(...from);
+    if (name === "click") {
+      client.pointerEvent(...from, buttons[(args.button ?? "left") as "left" | "middle" | "right"]);
+      client.pointerEvent(...from, 0);
+    }
+    if (name === "drag") {
+      const to = point(args.to_x, args.to_y);
+      client.pointerEvent(...from, buttons.left);
+      client.pointerEvent(...to, buttons.left);
+      client.pointerEvent(...to, 0);
+    }
+    if (name === "scroll") {
+      for (let i = 0; i < Number(args.amount); i++) {
+        client.pointerEvent(...from, directions[args.direction as keyof typeof directions]);
+        client.pointerEvent(...from, 0);
+      }
+    }
+  }
+  return text("Input sent. Take a screenshot to verify the result.");
+}
+
+export async function remoteDesktopRpc(request: { method?: unknown; params?: { name?: unknown; arguments?: unknown } }, deps: {
+  desktop: RemoteDesktop; gate(): Promise<ControlState>; active(): void; signal: AbortSignal;
+}) {
+  deps.active();
+  if (request?.method === "tools/list") return { tools: REMOTE_DESKTOP_TOOLS };
+  if (request?.method !== "tools/call") throw Object.assign(new Error("Unsupported computer method."), { status: 400 });
+  const { name, arguments: input = {} } = request.params ?? {};
+  if (typeof name !== "string" || !validators.get(name)?.(input)) return text("Unknown remote desktop tool or invalid arguments.", true);
+  const gate = await deps.gate();
+  if (gate.held) return text(controlRefusal(gate), true);
+  try {
+    if (name === "screenshot") {
+      const screen = await deps.desktop.frame(deps.signal, deps.active);
+      return { content: [{ type: "text", text: `${screen.width} × ${screen.height}. Coordinates start at the top left.` },
+        { type: "image", mimeType: "image/png", data: screen.png }] };
+    }
+    return await deps.desktop.act(deps.signal, deps.active, (client) => name === "get_screen_size"
+      ? text(`${client.width} × ${client.height} pixels`) : runInput(client, name, input as Record<string, unknown>));
+  } catch (error) {
+    return text(error instanceof Error ? error.message : "The remote desktop call failed.", true);
+  }
+}

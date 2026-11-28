@@ -115,7 +115,7 @@ function decodeLegacyDescriptor(
 ): LocalComputerConnection | null {
   const supportedPlatform = legacyPlatform(platform);
   if (!supportedPlatform || !value ||
-      !(value.mode === "embedded" || (supportedPlatform === "darwin" && value.mode === "standalone")) ||
+      !(value.mode === "embedded" || (supportedPlatform === "darwin" && (value.mode === "standalone" || value.mode === "macos-desktop"))) ||
       (Object.hasOwn(value, "status") && value.status !== "ready") ||
       typeof value.socketPath !== "string" || !value.socketPath ||
       typeof value.mcpCommand !== "string" || !value.mcpCommand.trim()) {

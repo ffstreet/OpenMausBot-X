@@ -113,6 +113,9 @@ for (const arch of MAC_ARCHES) {
   await mkdir(archStage, { recursive: true });
   await writeThinMachO(binary, join(archStage, "cua-driver"), LIPO_ARCH[arch]);
   await chmod(join(archStage, "cua-driver"), 0o755);
+  const macDesktop = join(archStage, "macos-desktop");
+  await run("swiftc", ["-O", "-target", `${LIPO_ARCH[arch]}-apple-macos12`, join(root, "electron/resources/macos-desktop.swift"), "-o", macDesktop], { timeout: 120_000 });
+  await run("/usr/bin/codesign", ["--force", "--sign", "-", "--options", "runtime", macDesktop]);
   // A binary copied out of CuaDriver.app keeps a bundle-relative signature whose
   // Info.plist is gone; electron-builder replaces this temporary one.
   await run("/usr/bin/codesign", ["--force", "--sign", "-", "--options", "runtime", join(archStage, "cua-driver")]);

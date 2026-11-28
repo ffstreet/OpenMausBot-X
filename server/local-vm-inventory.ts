@@ -6,8 +6,9 @@ import {
   type LocalVmTarget,
   type Runtime,
 } from "./container-computer.ts";
+import type { Surface } from "../shared/wire.ts";
 
-export type LocalVmDestination = "auto" | "cloud" | "vm" | "local" | "browser" | "off";
+export type LocalVmDestination = Surface | "auto" | "off";
 
 export interface LocalVmInventoryBot {
   id: string;

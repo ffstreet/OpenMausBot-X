@@ -4,7 +4,7 @@ import { t } from "./i18n";
 
 export interface LocalVmWorkspaceBot {
   id: string;
-  computer?: "cloud" | "vm" | "local" | "browser" | "off";
+  computer?: "cloud" | "vm" | "local" | "browser" | "remote" | "off";
   hidden?: boolean;
 }
 
