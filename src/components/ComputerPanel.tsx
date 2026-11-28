@@ -49,6 +49,7 @@ import {
   resolveComputerPanelView,
   writeComputerPanelView,
   type ComputerPanelView,
+  type ComputerPhase as Phase,
 } from "@/lib/computer-panel-view";
 import { approvalModeFor } from "../../shared/approval-mode";
 import { openPlaceAction, panelCloudRefusal, placeBlocked, placeFacts, placeHasIssue, placeViewFor, usePlaceSeat, worksOnSimpleLabel } from "@/lib/place-view";
@@ -64,31 +65,6 @@ interface VpsComputerStatus {
   ready: boolean;
   problem: string | null;
 }
-
-type Phase =
-  | "checking"
-  | "unconfigured"
-  | "starting"
-  | "busy-boat"
-  | "ready"
-  | "vm"
-  | "vm-unavailable"
-  | "vps-unconfigured"
-  | "vps-incompatible"
-  | "vps-stopped"
-  | "local"
-  | "local-unavailable"
-  | "remote"
-  | "auto-unavailable"
-  | "team-boat"
-  | "show-ready-boat"
-  | "show-sleeping-boat"
-  | "show-pending-boat"
-  | "cloud-new"
-  | "cloud-asleep"
-  | "browser"
-  | "off"
-  | "error";
 
 interface LocalVmStatus {
   resumable?: boolean;

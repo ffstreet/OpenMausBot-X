@@ -274,7 +274,7 @@ import { ManagedDesktopProviders } from "./managed-desktop.ts";
 import { mainThread, mainThreadToKeep, wasOldestThread } from "./main-thread.ts"; import { createThreadSaveLines, createThreadScope, reachThreads, scopedMemoryUpdate, threadNotesPrompt } from "./thread-notes.ts";
 import { computerKindForResource, ManagedDesktopPolicy, type ComputerKind } from "./managed-policy.ts"; import { nudgeCloudTeamPolicy, remoteAccessPaths, startCloudTeamPolicy, stopCloudTeamPolicy } from "./cloud-team-policy.ts"; import { startCloudTeamRoster, stopCloudTeamRoster } from "./cloud-team-roster.ts"; import { createTeamWelcomeStore } from "./team-welcome.ts"; import { teamOnboarding, teamSignInFor } from "./host/team-join-host.ts";
 import { hostedModelPolicy, HOSTED_MODEL_POLICY_HEADER } from "./hosted-models.ts"; import { directLocalModels, localModelsOnce } from "./local-models-once.ts";
-import { CLOUD_HOME_SECRET_KEYS, CLOUD_IGNORED_KEYS, cloudHomeConfiguration, cloudHomeOffersPlace, cloudHomePlaceRefusal, firstCloudTurnPatch } from "./cloud-home.ts";
+import { CLOUD_HOME_SECRET_KEYS, CLOUD_IGNORED_KEYS, cloudHomeConfiguration, cloudHomePlaceRefusal, firstCloudTurnPatch } from "./cloud-home.ts";
 import { botBox, startBotBoxAtBoot } from "./bot-box/boot.ts"; import { attachmentsForBox } from "./box-attachments.ts"; import { brokerPath } from "./bot-box/broker-probe.ts";
 import { createCloudSignedHost } from "./host/cloud-signed-host.ts"; import { knownThreads, startThreadLogSweep } from "./host/thread-log-sweep.ts"; import { createDeleteLeftovers, engineSessionFolders, instanceEnvironment } from "./host/delete-leftovers.ts"; import { createConversationFolderCleanup, deleteTimeCleanup, linuxProcessPaths } from "./host/conversation-folder-cleanup.ts"; import { threadsMentioning, transcriptThreads } from "./host/transcript-mentions.ts"; import { orphanSweepMode, startOrphanSweep } from "./host/orphan-sweep.ts"; import { idleReclaimMode, idleReclaimNote, startIdleReclaim } from "./host/idle-reclaim.ts"; import { createBotNameClash } from "./host/bot-name-clash.ts"; import { hiddenThreadRefusal, hideOthersSyncFolders } from "./host/team-private.ts"; import { createTeamMemberLeft, memoryLayerRecords } from "./host/team-member-left.ts"; import { createUploadOwners, uploadsFor } from "./host/member-uploads.ts"; import { createMemberOwnBot } from "./host/member-own-bot.ts"; import { createVisibilityHost } from "./host/visibility-host.ts"; import { createBotAccessHost, refusalFor, relayedSendRefusal } from "./host/bot-access-gate.ts"; import { createBotAccessRoutes, writeAccess } from "./routes/bot-access.ts"; import { createAccessRequests } from "./host/access-requests.ts";
 import { cloudPowerNow, createCloudPower, registerCloudPower, wokeFromSleep, type CloudPower } from "./cloud-power.ts"; import { createWokeNotifier } from "./cloud-woke.ts"; import { createSharedComputerRoutes } from "./routes/shared-computers.ts";
@@ -421,13 +421,13 @@ import {
 import { shellTimeoutHookResult } from "./shell-timeout-hint.ts";
 import { spillToolResult } from "./tool-result-spill.ts";
 import { gatedLocalComputer } from "./local-computer.ts";
-import { RemoteDesktop, remoteDesktopConfig, remoteDesktopRpc } from "./remote-desktop.ts";
-import { RemoteCuaDesktop, remoteCuaConfig } from "./remote-cua.ts";
+import { createRemoteDesktops } from "./host/remote-desktops.ts";
+import { createComputerOptions } from "./host/computer-options.ts";
 import { desktopComputer, thisComputerNotReadyError } from "./desktop-computer.ts";
 import { askToUseYourComputer, cancelYourComputerAsks, claimWithYourComputerConsent, dismissStaleYourComputerCards, yourComputerCallFrom, yourComputerWaiting, type YourComputerBus } from "./your-computer-consent.ts";
 import { createComputerAsksHost } from "./host/computer-asks-host.ts";
 import { discoverExistingPerBotLocalVms, localVmInventoryEntry } from "./local-vm-inventory.ts";
-import { createLocalVmUpdater, LOCAL_VM_UPDATING_PROBLEM, recoverLocalVms, VPS_OUTDATED_HINT, vpsDesktopOutdated, withoutHostWhileUpdating } from "./desktop-updates.ts";
+import { createLocalVmUpdater, recoverLocalVms, VPS_OUTDATED_HINT, vpsDesktopOutdated } from "./desktop-updates.ts";
 import { keepInstalledAppsBeforeRemove } from "./local-vm-profiles.ts";
 import { localVmStopReason, recordLocalVmIdleStop } from "./local-vm-stop-reason.ts";
 import { ComputerIdleTimer } from "./computer-idle.ts";
@@ -504,7 +504,7 @@ import { keepTransient, lazyClaimFailedText, lazyClaimRetryText, reclaimAutoVm, 
 import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_WAIT_MS, controlRefusal, type ControlState } from "./control-client.ts";
 import { computerFreeAfterText, computerParkedRefusal, computerParkedText, computerPersonAwayText, computerStoppedWaitingText, computerWaitingText, type ComputerHolder } from "./computer-wait.ts"; import { createComputerGateAnswers } from "./host/computer-gate-answers.ts";
 import { modelContextWindow } from "./model-context-window.ts";
-import { browserIsThePlace, chosenPin, cloudPlaceRefusal, computerSelectionPrompt, computerSkippedNote, computerToolsRefusal, handoffUsesOwnCloud, isHandedWork, failedOnHostPath, openBrowserBeside, ownCloudStateWithin, parseSurface, pinSource, PlaceUnavailableError, placeUnavailable, resolveSurface, surfaceLabel, surfaceOfComputerKind, surfacePrompt, thisComputerSwitch, whereWorksControl, type ComputerWant, type PlaceSource, type Surface } from "./surface.ts";
+import { browserIsThePlace, chosenPin, cloudPlaceRefusal, computerSelectionPrompt, computerSkippedNote, computerToolsRefusal, handoffUsesOwnCloud, isHandedWork, failedOnHostPath, openBrowserBeside, ownCloudStateWithin, parseSurface, pinSource, PlaceUnavailableError, placeUnavailable, resolveSurface, surfaceLabel, surfaceOfComputerKind, surfacePrompt, thisComputerSwitch, type ComputerWant, type PlaceSource, type Surface } from "./surface.ts";
 import { cloudRefusal, type PlaceRow } from "../shared/place-view.ts";
 import { cloudFailureOf, cloudLimitFields, cloudLimitText } from "./boat-limit.ts";
 import {
@@ -2074,7 +2074,7 @@ function releaseTurnResources(owner: TurnOwner | undefined): void {
   cancelYourComputerAsks(owner.threadId, owner.generation);
   if (settlingResourceOwners.get(owner.threadId) === owner.generation) settlingResourceOwners.delete(owner.threadId);
   cloudComputerPower.released(owner);
-  releaseRemoteDesktop(owner);
+  remoteDesktops.release(owner);
   turnResources.release(owner);
   if (turnResourceOwners.get(owner.threadId)?.generation === owner.generation) turnResourceOwners.delete(owner.threadId);
   if (turnComputerResources.get(owner.threadId)?.owner.generation === owner.generation) turnComputerResources.delete(owner.threadId);
@@ -2086,7 +2086,7 @@ function releaseTurnResources(owner: TurnOwner | undefined): void {
 }
 
 function releaseTurnComputer(owner: TurnOwner): void {
-  releaseRemoteDesktop(owner);
+  remoteDesktops.release(owner);
   turnResources.release(owner);
   if (turnComputerResources.get(owner.threadId)?.owner.generation === owner.generation) turnComputerResources.delete(owner.threadId);
   if (teamComputerTurns.get(owner.threadId)?.owner.generation === owner.generation) teamComputerTurns.delete(owner.threadId);
@@ -5780,53 +5780,14 @@ function harnessComputerTools(control: ReturnType<typeof controlIntegration>, pl
   };
 }
 
-const remoteDesktopTurns = new Map<string, { generation: string; desktop: RemoteDesktop | RemoteCuaDesktop }>();
-function configuredRemoteDesktop() {
-  if (CLOUD_HOME || CLOUD_TEAM || HOSTED_WORKSPACE || managedPolicy.current()) return undefined;
-  return process.env.OMB_REMOTE_CUA_SSH_HOST?.trim() ? remoteCuaConfig(process.env) : remoteDesktopConfig(process.env);
-}
-
-function releaseRemoteDesktop(owner: TurnOwner) {
-  const turn = remoteDesktopTurns.get(owner.threadId);
-  if (turn?.generation !== owner.generation) return;
-  remoteDesktopTurns.delete(owner.threadId);
-  turn.desktop.stop();
-}
-
-async function mountRemoteDesktop(owner: TurnOwner, botId: string, opts: {
-  isCurrent(): boolean;
-  onRejected(failure: string, error?: unknown): void;
-  onClaimed(capture: () => Promise<{ png: string; format: string }>): void;
-}) {
-  const target = configuredRemoteDesktop();
-  if (!target) throw new Error("The remote desktop is unavailable. Check its configuration.");
-  const { threadId, generation } = owner;
-  const desktop = "sshHost" in target ? new RemoteCuaDesktop(target) : new RemoteDesktop(target);
-  remoteDesktopTurns.set(threadId, { desktop, generation });
-  if (desktop instanceof RemoteCuaDesktop) {
-    try {
-      await desktop.prepare();
-      if (!opts.isCurrent()) throw new DirectTurnSetupCancelled("turn stopped while its remote desktop was prepared");
-    } catch (error) {
-      releaseRemoteDesktop(owner);
-      throw error;
-    }
-  }
-  autoVmClaims.set(threadId, {
-    owner, lazy: true, label: "the remote desktop", onRejected: opts.onRejected,
-    claim: async () => {
-      await bindTurnComputer(owner, "computer:remote", true);
-      if (!(desktop instanceof RemoteDesktop)) return;
-      opts.onClaimed(() => desktop.frame(AbortSignal.timeout(8_000), () => {
-        if (!configuredRemoteDesktop() || !opts.isCurrent() || sharedVm.snapshot(botId, threadId).held) {
-          throw new Error("The remote desktop is unavailable.");
-        }
-      }));
-    },
-  });
-  return harnessComputerTools(controlIntegration(botId, threadId, generation, { remoteDesktop: true }),
-    desktop instanceof RemoteCuaDesktop ? "darwin" : "linux");
-}
+const remoteDesktops = createRemoteDesktops({
+  enabled: () => !CLOUD_HOME && !CLOUD_TEAM && !HOSTED_WORKSPACE && !managedPolicy.current(),
+  claim: (thread, slot) => autoVmClaims.set(thread, slot),
+  bind: (owner) => bindTurnComputer(owner, "computer:remote", true),
+  held: (botId, thread) => sharedVm.snapshot(botId, thread).held,
+  cancelled: () => new DirectTurnSetupCancelled("turn stopped while its remote desktop was prepared"),
+  tools: (botId, { threadId, generation }, platform) => harnessComputerTools(controlIntegration(botId, threadId, generation, { remoteDesktop: true }), platform),
+});
 
 /** `askNow`: read at the first screen call (an Auto pin below Full access, checked live), so the person is asked once then. */
 async function mountHostComputer(owner: TurnOwner, botId: string, providerSupportsLocal: boolean, onRejected: (failure: string, error?: unknown) => void, askNow: () => boolean = () => false, journal = false) {
@@ -6035,71 +5996,17 @@ async function computerPreviewSurface(bot: BotRecord, threadId?: string) {
   return plan.browser ? "browser" : "off";
 }
 
-/** Read-only: starting a configured computer waits until a chat tool selects it and the old turn releases its tools. */
-async function selectableComputers(bot: BotRecord) {
-  const instance = registry.get(bot.modelSelection.instanceId);
-  const caps = instance?.adapter.capabilities;
-  const off = bot.computer === "off";
-  const toolsLeaveOut = computerToolsRefusal(bot.toolScope, "works-on", bot.name)?.message;
-  const surfaces = (["cloud", "vm", "local", "browser", "remote"] as const).filter(surface =>
-    (!CLOUD_HOME || cloudHomeOffersPlace(surface)) && (surface !== "remote" || configuredRemoteDesktop()));
-  let ownDesktopAwaitsUpdate = false;
-  return withoutHostWhileUpdating(await Promise.all(surfaces.map(async surface => {
-    let ready = false;
-    let canStart = false;
-    let canCreate = false;
-    let reason = CLOUD_HOME && surface === "cloud"
-      ? "The cloud desktop is not set up or running. Open the Screen panel to set it up."
-      : surface === "local" ? `This computer is not available to ${bot.name} yet. Ask the person to ${whereWorksControl(bot.name)}.` : "This computer is not configured or running. Open the Screen panel to set it up.";
-    try {
-      if (off) reason = "Computer access is Off in this bot's settings.";
-      else if (toolsLeaveOut && surface !== "browser") reason = toolsLeaveOut;
-      else if (surface === "cloud") {
-        if (bot.cloudBackend === "vps") {
-          const status = canWorkOnCloud(cloudEngine(instance)) ? await vps.vpsComputerStatus(vpsConfigForBot(cfg, bot), bot.id) : null;
-          ready = status?.ready === true;
-          canStart = Boolean(status?.daemonUp && status.managed && status.container === "stopped" &&
-            status.image && status.imageMatches && status.network === "private" && status.mounts === "none" && status.security === "hardened");
-          canCreate = Boolean(status?.configured && status.daemonUp && status.container === "missing");
-          ownDesktopAwaitsUpdate ||= vpsDesktopOutdated(status);
-          reason = status?.problem ? `${status.problem}${vpsDesktopOutdated(status) ? `. ${VPS_OUTDATED_HINT}` : ""}` : reason;
-        } else if (boat.boatConfigured(cfg) && canWorkOnCloud(cloudEngine(instance))) {
-          const status = await boat.boatStatus(cfg, bot.id);
-          const lifecycle = boat.boatTurnLifecycleAction(status.box?.state ?? null);
-          ready = lifecycle === "attach";
-          canStart = lifecycle === "wake";
-          canCreate = lifecycle === "provision";
-        } else {
-          reason = cloudPlaceRefusal(cloudEngine(instance, bot.modelSelection.model), "works-on", bot.name)?.message
-            ?? vpsNotChosenReason(bot.name, vpsSshAliasForBot(cfg, bot)) ?? boatNotConfigured(bot, "works-on").message;
-        }
-      } else if (surface === "vm" && caps?.computerMcp) {
-        const target = localVmTargetForStatus(bot.id);
-        const status = await containerComputerStatus(undefined, undefined, target);
-        ready = status.ready;
-        canCreate = !ready && autoLocalVmAttachable(status);
-        if (ready || canCreate) noteLocalVmSeen(target, status);
-        const updating = localVmUpdates.observe(target, status);
-        ownDesktopAwaitsUpdate ||= updating;
-        reason = (updating ? LOCAL_VM_UPDATING_PROBLEM : status.problem) ?? reason;
-      } else if (surface === "local") {
-        ready = shouldMountLocalComputer({ requested: "local", hostPlatform: process.platform,
-          providerSupportsLocal: caps?.localComputerMcp === true }) && Boolean(desktopComputer.connection());
-      } else if (surface === "browser") {
-        ready = browserSelectable(bot);
-        reason = "The built-in browser is disabled, not installed, or unsupported by this model.";
-      } else if (surface === "remote") {
-        ready = caps?.computerMcp === true;
-        reason = "This model does not support desktop tools.";
-      }
-    } catch (error) { reason = error instanceof Error ? error.message : String(error); }
-    const kind = surface === "local" ? "thisComputer" : surface === "vm" ? "localVm" : surface === "cloud" ? (bot.cloudBackend === "vps" ? "vps" : "box") : undefined;
-    const managed = kind && managedPolicy.computerRefusal(kind);
-    if (managed) return { surface, label: surfaceLabel(surface), available: false, ready: false, canStart: false, canCreate: false, reason: managed };
-    const available = ready || canStart || canCreate;
-    return { surface, label: surfaceLabel(surface), available, ready, canStart, canCreate, ...(!available ? { reason } : {}) };
-  })), ownDesktopAwaitsUpdate);
-}
+const selectableComputers = createComputerOptions({
+  cloudHome: Boolean(CLOUD_HOME), remoteConfigured: () => Boolean(remoteDesktops.configured()),
+  engine: (bot) => cloudEngine(registry.get(bot.modelSelection.instanceId), bot.modelSelection.model),
+  hostComputer: (bot) => shouldMountLocalComputer({ requested: "local", hostPlatform: process.platform,
+    providerSupportsLocal: registry.get(bot.modelSelection.instanceId)?.adapter.capabilities.localComputerMcp === true }) && Boolean(desktopComputer.connection()),
+  vpsStatus: (bot) => vps.vpsComputerStatus(vpsConfigForBot(cfg, bot), bot.id),
+  boatConfigured: () => boat.boatConfigured(cfg), boatStatus: (botId) => boat.boatStatus(cfg, botId),
+  cloudProblem: (bot) => vpsNotChosenReason(bot.name, vpsSshAliasForBot(cfg, bot)) ?? boatNotConfigured(bot, "works-on").message,
+  vmTarget: (botId) => localVmTargetForStatus(botId), vmSeen: noteLocalVmSeen, vmUpdating: (target, status) => localVmUpdates.observe(target, status),
+  browserSelectable, managedRefusal: (kind) => managedPolicy.computerRefusal(kind),
+});
 
 function browserSelectable(bot: BotRecord): boolean {
   return registry.get(bot.modelSelection.instanceId)?.adapter.capabilities.browserMcp === true && builtInBrowserEnabled(cfg)
@@ -6136,7 +6043,7 @@ function continueComputerSelection(threadId: string, generation: string | undefi
     store.patchTask(bot.id, threadId, { surface, surfaceSource: "auto" });
     const text = `The computer selection is now ${surfaceLabel(surface)}.${placeMoves.forBot(bot.id, threadId, selection.mounted, surface, selection.fresh)} Continue the ${selection.handoff ? "handed-off" : "user's original"} request using the tools mounted for this turn; verify the result before claiming success.\n\n${selection.text}`;
     if (selection.handoff) directCoordinationSettlers.delete(generation!); /* the continuing turn owns the hand-off's result */ void startTurn(bot.id, text, selection.handoff ? { ...selection.handoff.opts, threadId, computerSelectionContinuation: true } : { threadId, userMessage: selection.source, computerSelectionContinuation: true, dataContext: selection.dataContext }).then(() => placeMoves.continued(bot, threadId, selection.mounted, surface, selection.fresh)).catch(error => {
-      const why = `Could not continue on ${surfaceLabel(surface)}: ${error instanceof Error ? error.message : String(error)}`; selection.handoff?.opts?.coordination?.settle({ ok: false, text: why });
+      const why = `Could not continue on ${surfaceLabel(surface, conversationLanguage(threadId))}: ${error instanceof Error ? error.message : String(error)}`; selection.handoff?.opts?.coordination?.settle({ ok: false, text: why });
       if (store.taskByThread(bot.id, threadId)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: why, ok: false } }); });
   });
   return true;
@@ -8107,7 +8014,7 @@ async function beginTurn(
           if (!mountsComputerMcp || computerToolsRefusal(toolScope, placeSource ?? "works-on", bot.name)) {
             throw new Error("This bot cannot use the remote desktop. Check its model and desktop tool settings.");
           }
-          integrations.localComputer = await mountRemoteDesktop(resourceOwner, bot.id, {
+          integrations.localComputer = await remoteDesktops.mount(resourceOwner, bot.id, {
             isCurrent: () => directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId),
             onRejected: surfaceLazyClaimRejection("the remote desktop"),
             onClaimed: adoptClaimedCapture,
@@ -9945,7 +9852,7 @@ async function runClaimedGroupMemberTurn(
       if (instance.adapter.capabilities.computerMcp !== true || computerToolsRefusal(readyBot.toolScope, "room", readyBot.name)) {
         throw new Error("This bot cannot use the remote desktop. Check its model and desktop tool settings.");
       }
-      integrations.localComputer = await mountRemoteDesktop(resourceOwner, readyBot.id, {
+      integrations.localComputer = await remoteDesktops.mount(resourceOwner, readyBot.id, {
         isCurrent: roomSetupIsCurrent, onRejected: failRoomClaim, onClaimed: showClaimedScreen,
       });
       if (!roomSetupIsCurrent()) return false;
@@ -11663,7 +11570,7 @@ function configStatus() {
     },
     box: { ...boat.describeBoatAccount(cfg), ...(boat.boatAccount(cfg)?.included ? {} : keyHint(cfg.box?.token)) },
     vps: { configured: Boolean(vpsSshAlias(cfg)), sshAlias: vpsSshAlias(cfg) ?? "", servers: cfg.vpsServers ?? [], ...vpsResources(cfg) },
-    remoteDesktopConfigured: Boolean(configuredRemoteDesktop()),
+    remoteDesktopConfigured: Boolean(remoteDesktops.configured()),
     opencodeGo: { ...keyStatus(cfg.opencodeGo?.apiKey), providerKeys: Object.keys(openCodeProviderKeys(cfg)) },
     tts: tts.describeVoice(cfg),
     decider: describeDecider(cfg), helpers: describeHelpers(cfg),
@@ -13015,22 +12922,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (await dispatchRoutes([savedSteps.journalRoutes({ capability: internalCapability, readBody: readInternalBody }), createAppFindRoute({ host: appSuggestions, botId: internalSender.id, readBody: readInternalBody, bot: (botId) => { const bot = connectorThread(botId, internalCapability.threadId)?.bot; return bot && bot.composio !== false && composio.configured(cfg) ? bot : null; }, refusal: (slug) => managedConnectorUnavailableReason(composio.connectionMode(cfg), slug) ?? managedPolicy.appRefusal(slug) ?? teamConnections.connectRefusal(internalCapability, [slug]) })], { req, res, url, path, method, auth, json, readBody })) return; if (method === "POST" && path === "/api/internal/computer/mcp") {
         const body = await readInternalBody();
         if (internalCapability.remoteDesktop) {
-          const turn = remoteDesktopTurns.get(internalCapability.threadId);
-          if (turn?.generation !== internalCapability.generation || !configuredRemoteDesktop()) return json(res, 403, { error: "The remote desktop is unavailable." });
-          const active = () => {
+          const reply = await remoteDesktops.rpc(internalCapability, body, callSignal, () => {
             requireActiveInternalCapability();
-            if (!configuredRemoteDesktop() || computerToolsRefusal(store.bot(internalCapability.botId)?.toolScope, "works-on", internalSender.name)) {
-              throw new Error("Remote desktop access is no longer available.");
-            }
-          };
-          const gate = () => computerCallGate(internalCapability, callSignal);
-          const result = turn.desktop instanceof RemoteCuaDesktop
-            ? await turn.desktop.rpc(body, { active, signal: callSignal, gate: async () => {
-              const state = await gate();
-              return state.held ? controlRefusal(state) : undefined;
-            } })
-            : await remoteDesktopRpc(body, { desktop: turn.desktop, active, signal: callSignal, gate });
-          return json(res, 200, { result });
+            return !computerToolsRefusal(store.bot(internalCapability.botId)?.toolScope, "works-on", internalSender.name);
+          }, () => computerCallGate(internalCapability, callSignal));
+          return json(res, reply.status, reply.payload);
         }
         if (internalCapability.boxId === undefined) return json(res, 403, { error: "this turn has no cloud computer" });
         const abort = new AbortController();

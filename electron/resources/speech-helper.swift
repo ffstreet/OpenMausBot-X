@@ -268,7 +268,11 @@ SFSpeechRecognizer.requestAuthorization { status in
       if channelPeaks[channel] > channelPeaks[loudest] { loudest = channel }
     }
     mono.frameLength = buffer.frameLength
+    #if compiler(>=5.8)
     target[0].update(from: source[loudest], count: frames)
+    #else
+    target[0].assign(from: source[loudest], count: frames)
+    #endif
     request.append(mono)
   }
   do {

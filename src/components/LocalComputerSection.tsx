@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
+import { localVmDestinationLabelKeys } from "@/lib/local-vm-workspace";
 import { waitForLocalVmReady } from "@/lib/local-vm-readiness";
 import type { LocaleKey } from "@/locales";
 import {
@@ -127,16 +128,6 @@ interface VpsComputerInventoryPayload {
   problem: string | null;
   instances: VpsComputerInventoryInstance[];
 }
-
-const destinationLabelKeys: Record<LocalVmInventoryInstance["destination"], LocaleKey> = {
-  auto: "vm.dest.auto",
-  cloud: "place.cloud",
-  vm: "vm.dest.vm",
-  local: "vm.dest.local",
-  remote: "place.remote",
-  browser: "vm.dest.browser",
-  off: "vm.dest.off",
-};
 
 export type ComputerStateKind =
   | "unmanaged"
@@ -571,7 +562,7 @@ export function LocalVmInventoryCard({
                   </span>
                 </div>
                 <div className="mt-1 text-[12px] text-ink-secondary">
-                  {t("vm.perBot.destination", { destination: t(destinationLabelKeys[instance.destination]) })}
+                  {t("vm.perBot.destination", { destination: t(localVmDestinationLabelKeys[instance.destination]) })}
                 </div>
                 {!managed && (
                   <div className="mt-1 text-[12px] text-warning">

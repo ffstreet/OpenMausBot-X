@@ -182,6 +182,7 @@
   "notice.dismiss": "永久关闭",
   "notice.notNow": "暂时不用",
   "notice.openFailed": "无法打开浏览器，请重试。",
+  "server.computer.remoteDesktop": "远程桌面",
   "server.moves.connectorStayedMail": "你的机器人迁移到 My Cloud 时，{name} 留在了 {computer}，所以这里的机器人无法通过它收发邮件。它的账号都在 {computer} 上，而从这里连接不到邮件服务器。要从 My Cloud 收发邮件，请在“已连接的应用”中连接你的邮箱。",
   "server.moves.connectorStayedProgram": "你的机器人迁移到 My Cloud 时，{name} 留在了 {computer}，所以这里的机器人无法使用它。它需要 {program}，而 My Cloud 没有。",
   "server.moves.connectorStayedHere": "你的机器人迁移到 My Cloud 时，{name} 留在了 {computer}，所以这里的机器人无法使用它。它用到的文件或地址只有 {computer} 才有。",

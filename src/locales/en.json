@@ -182,6 +182,7 @@
   "notice.dismiss": "Dismiss for good",
   "notice.notNow": "Not now",
   "notice.openFailed": "Could not open your browser. Please try again.",
+  "server.computer.remoteDesktop": "the remote desktop",
   "server.moves.connectorStayedMail": "{name} stayed on {computer} when your bots moved to My Cloud, so bots here can't read or send mail through it. It keeps its accounts on {computer}, and it can't reach a mail server from here. To read and send mail from My Cloud, connect your mailbox under Connected apps.",
   "server.moves.connectorStayedProgram": "{name} stayed on {computer} when your bots moved to My Cloud, so bots here can't use it. It needs {program}, which My Cloud doesn't have.",
   "server.moves.connectorStayedHere": "{name} stayed on {computer} when your bots moved to My Cloud, so bots here can't use it. It uses files or an address only {computer} has.",

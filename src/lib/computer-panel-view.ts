@@ -41,3 +41,28 @@ export function writeComputerPanelView(
   } catch {
   }
 }
+
+export type ComputerPhase =
+  | "checking"
+  | "unconfigured"
+  | "starting"
+  | "busy-boat"
+  | "ready"
+  | "vm"
+  | "vm-unavailable"
+  | "vps-unconfigured"
+  | "vps-incompatible"
+  | "vps-stopped"
+  | "local"
+  | "local-unavailable"
+  | "remote"
+  | "auto-unavailable"
+  | "team-boat"
+  | "show-ready-boat"
+  | "show-sleeping-boat"
+  | "show-pending-boat"
+  | "cloud-new"
+  | "cloud-asleep"
+  | "browser"
+  | "off"
+  | "error";

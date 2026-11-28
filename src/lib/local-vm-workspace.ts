@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { JsonValue } from "../../shared/json";
 import { t } from "./i18n";
+import type { LocaleKey } from "@/locales";
+import type { EffectivePlace } from "./place";
 
 export interface LocalVmWorkspaceBot {
   id: string;
@@ -208,3 +210,13 @@ export function readyLocalVmViewerUrl(raw: JsonValue): string | null {
   if (!value || !sanitizeLocalVmWorkspaceStatus(raw).ready) return null;
   return value.viewer_url ?? null;
 }
+
+export const localVmDestinationLabelKeys: Record<EffectivePlace, LocaleKey> = {
+  auto: "vm.dest.auto",
+  cloud: "place.cloud",
+  vm: "vm.dest.vm",
+  local: "vm.dest.local",
+  remote: "place.remote",
+  browser: "vm.dest.browser",
+  off: "vm.dest.off",
+};
