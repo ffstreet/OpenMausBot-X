@@ -1,9 +1,14 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { readFileSync, rmSync, statSync } from "node:fs";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RemoteCuaDesktop, remoteCuaConfig } from "./remote-cua.ts";
 
 const client = vi.hoisted(() => ({ tools: vi.fn(), call: vi.fn(), close: vi.fn() }));
+const launched = vi.hoisted(() => vi.fn());
 vi.mock("./drivers/chat-mcp-tools.ts", () => ({
-  ChatMcpClient: class { tools = client.tools; call = client.call; close = client.close; },
+  ChatMcpClient: class {
+    constructor(server: { command: string; args: string[]; env: Record<string, string> }) { launched(server); }
+    tools = client.tools; call = client.call; close = client.close;
+  },
 }));
 
 const descriptor = (name: string, properties: Record<string, unknown> = {}) => ({
@@ -18,6 +23,8 @@ const listed = [
   descriptor("run_script"),
 ];
 const desktop = () => new RemoteCuaDesktop({ kind: "cua", sshHost: "test-mac" });
+const identityDirs = new Set<string>();
+afterEach(() => { for (const dir of identityDirs) rmSync(dir, { recursive: true, force: true }); identityDirs.clear(); });
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -78,4 +85,88 @@ it("returns a preview frame from the remote driver", async () => {
     await expect(remote.frame(signal, active)).resolves.toEqual({ png: "iVBORw0KGgo=", format: "png" });
     expect(client.call).toHaveBeenCalledWith("tools/call", { name: "get_desktop_state", arguments: {} }, expect.any(AbortSignal), 30_000, true);
   } finally { remote.stop(); }
+});
+
+/** The server ssh was last started with: its arguments, the `-o Name=value` options as a map, and its environment. */
+function launch() {
+  const last = launched.mock.calls.at(-1)?.[0] as { args: string[]; env: Record<string, string> };
+  const options = new Map<string, string>();
+  const flag = (name: string) => { const at = last.args.indexOf(name); return at === -1 ? undefined : last.args[at + 1]; };
+  for (let index = 0; index < last.args.length; index += 1) {
+    if (last.args[index] !== "-o") continue;
+    const [name, ...rest] = last.args[index + 1]!.split("=");
+    options.set(name!, rest.join("="));
+  }
+  return { args: last.args, env: last.env, options, flag, host: last.args.at(-3) };
+}
+
+it("signs in with a password through SSH_ASKPASS, without batch mode, and keeps the password off the command line", async () => {
+  const remote = new RemoteCuaDesktop({ kind: "cua", sshHost: "192.0.2.20", identity: { kind: "password", username: "fixture-user", password: "fixture-only-password", hostKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample" } });
+  try {
+    await remote.prepare();
+    const { args, env, options, flag, host } = launch();
+    identityDirs.add(env.OMB_REMOTE_CUA_PASSWORD_FILE.slice(0, env.OMB_REMOTE_CUA_PASSWORD_FILE.lastIndexOf("/")));
+    expect(host).toBe("192.0.2.20");
+    expect(options.has("BatchMode")).toBe(false);
+    expect(options.get("PubkeyAuthentication")).toBe("no");
+    expect(options.get("PreferredAuthentications")).toBe("password,keyboard-interactive");
+    expect(options.get("StrictHostKeyChecking")).toBe("yes");
+    expect(options.get("IdentityAgent")).toBe("none");
+    expect(options.get("PreferredAuthentications")).not.toContain("publickey");
+    expect(args.join(" ")).not.toContain("fixture-only-password");
+    expect(JSON.stringify(env)).not.toContain("fixture-only-password");
+    expect(flag("-l")).toBe("fixture-user");
+    expect(flag("-p")).toBe("22");
+    expect(env.SSH_ASKPASS_REQUIRE).toBe("force");
+    expect(env.SSH_ASKPASS).toBe(env.OMB_REMOTE_CUA_PASSWORD_FILE.replace(/password$/, "askpass"));
+    expect(readFileSync(env.OMB_REMOTE_CUA_PASSWORD_FILE, "utf8")).toBe("fixture-only-password\n");
+    expect(statSync(env.OMB_REMOTE_CUA_PASSWORD_FILE).mode & 0o777).toBe(0o600);
+    expect(statSync(env.SSH_ASKPASS!).mode & 0o777).toBe(0o700);
+    expect(readFileSync(env.SSH_ASKPASS!, "utf8")).toContain("$OMB_REMOTE_CUA_PASSWORD_FILE");
+    expect(readFileSync(options.get("UserKnownHostsFile")!, "utf8")).toBe("192.0.2.20 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample\n");
+  } finally { remote.stop(); }
+});
+
+it("signs in with a private key in batch mode, pinning the host key only when one is given", async () => {
+  const remote = new RemoteCuaDesktop({ kind: "cua", sshHost: "mac.example.test", identity: { kind: "key", username: "fixture-user", privateKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----" } });
+  try {
+    await remote.prepare();
+    const { args, options, flag } = launch();
+    const key = flag("-i")!;
+    identityDirs.add(key.slice(0, key.lastIndexOf("/")));
+    expect(options.get("BatchMode")).toBe("yes");
+    expect(options.get("IdentitiesOnly")).toBe("yes");
+    expect(options.get("IdentityAgent")).toBe("none");
+    expect(options.get("UserKnownHostsFile")).toBe("~/.ssh/known_hosts");
+    expect(options.get("StrictHostKeyChecking")).toBe("yes");
+    expect(readFileSync(key, "utf8")).toBe("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n");
+    expect(statSync(key).mode & 0o777).toBe(0o600);
+    expect(args.join(" ")).not.toContain("BEGIN OPENSSH");
+    expect(flag("-l")).toBe("fixture-user");
+  } finally { remote.stop(); }
+});
+
+it("with no identity, uses the server's own ssh configuration in batch mode", async () => {
+  const remote = new RemoteCuaDesktop({ kind: "cua", sshHost: "test-mac", sshConfigFile: "/ssh/config" });
+  try {
+    await remote.prepare();
+    const { env, options, flag } = launch();
+    expect(flag("-F")).toBe("/ssh/config");
+    expect(options.get("BatchMode")).toBe("yes");
+    expect(options.get("StrictHostKeyChecking")).toBe("yes");
+    expect(options.get("UpdateHostKeys")).toBe("no");
+    expect(env).toEqual({});
+    expect(flag("-i")).toBeUndefined();
+  } finally { remote.stop(); }
+});
+
+it("removes the temporary password and key files when stopped", async () => {
+  const remote = new RemoteCuaDesktop({ kind: "cua", sshHost: "192.0.2.20", identity: { kind: "password", username: "fixture-user", password: "fixture-only-password" } });
+  await remote.prepare();
+  const { env } = launch();
+  const dir = env.OMB_REMOTE_CUA_PASSWORD_FILE.slice(0, env.OMB_REMOTE_CUA_PASSWORD_FILE.lastIndexOf("/"));
+  expect(statSync(dir).isDirectory()).toBe(true);
+  remote.stop();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  expect(() => statSync(dir)).toThrow();
 });

@@ -2,8 +2,8 @@ import type { BotRecord, TaskRecord } from "../store.ts";
 import type { AutoVmClaimSlot } from "../auto-vm-claims.ts";
 import type { SendTurnInput } from "../contracts.ts";
 import { controlRefusal, type ControlState } from "../control-client.ts";
-import { RemoteCuaDesktop, remoteCuaConfig } from "../remote-cua.ts";
-import { LEGACY_REMOTE_DESKTOP, type createRemoteDesktopProfiles } from "../remote-desktop-profiles.ts";
+import { RemoteCuaDesktop, remoteCuaConfig, type RemoteCuaConfig } from "../remote-cua.ts";
+import { cuaIdentity, LEGACY_REMOTE_DESKTOP, type createRemoteDesktopProfiles } from "../remote-desktop-profiles.ts";
 import { RemoteDesktop, remoteDesktopConfig, remoteDesktopRpc } from "../remote-desktop.ts";
 
 type Owner = AutoVmClaimSlot["owner"];
@@ -13,6 +13,14 @@ type Request = Parameters<typeof remoteDesktopRpc>[0];
 export function chosenRemoteDesktop(bot: BotRecord, task?: TaskRecord) {
   return task?.surface === "remote" && task.surfaceSource !== "auto" && task.remoteDesktopId
     ? task.remoteDesktopId : bot.remoteDesktopId;
+}
+
+/** A saved Mac profile as a connection: with its own sign-in it connects on its own, with none it goes through the
+ * server's ssh configuration, as the deployment's own remote Mac does. */
+export function savedCuaConfig(saved: { host: string; port?: number }, env: NodeJS.ProcessEnv = process.env): RemoteCuaConfig {
+  const identity = "kind" in saved && saved.kind === "cua" ? cuaIdentity(saved as Parameters<typeof cuaIdentity>[0]) : undefined;
+  const sshConfigFile = identity ? undefined : remoteCuaConfig(env)?.sshConfigFile;
+  return { kind: "cua", sshHost: saved.host, ...(sshConfigFile ? { sshConfigFile } : {}), ...(identity ? { identity } : {}) };
 }
 
 export function createRemoteDesktops(deps: {
@@ -46,14 +54,7 @@ export function createRemoteDesktops(deps: {
     if (!selected) return;
     if (selected === LEGACY_REMOTE_DESKTOP) return fallback ? { id: selected, desktop: createDesktop(fallback) } : undefined;
     const saved = deps.profiles.get(selected);
-    if (saved) return { id: selected, desktop: saved.kind === "cua"
-      ? new RemoteCuaDesktop({
-        kind: "cua", sshHost: saved.host, sshConfigFile: remoteCuaConfig(process.env)?.sshConfigFile,
-        ...(saved.username && saved.privateKey && saved.hostKey ? {
-          identity: { username: saved.username, privateKey: saved.privateKey, hostKey: saved.hostKey, port: saved.port },
-        } : {}),
-      })
-      : new RemoteDesktop(saved) };
+    if (saved) return { id: selected, desktop: saved.kind === "cua" ? new RemoteCuaDesktop(savedCuaConfig(saved)) : new RemoteDesktop(saved) };
   }
 
   function createDesktop(config: NonNullable<ReturnType<typeof legacy>>) {

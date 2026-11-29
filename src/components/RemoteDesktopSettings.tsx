@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
+import { en, type LocaleKey } from "@/locales";
 import { api } from "@/state/store";
 import { SettingsGroup, SettingsRows } from "./SettingsPrimitives";
 
@@ -10,7 +11,9 @@ export type RemoteDesktopSummary = {
   host?: string;
   port?: number;
   username?: string;
+  auth?: "alias" | "password" | "key";
   privateKeyConfigured?: boolean;
+  passwordConfigured?: boolean;
   customCertificate?: boolean;
 };
 
@@ -18,6 +21,7 @@ export const remoteDesktopsPath = "/api/remote-desktops";
 export const remoteDesktopName = (desktop: RemoteDesktopSummary) =>
   desktop.kind === "deployment" ? t("remoteDesktop.deployment") : desktop.name;
 
+type Auth = "alias" | "password" | "key";
 type Draft = {
   kind: "vnc" | "cua";
   name: string;
@@ -28,14 +32,28 @@ type Draft = {
   certificate: string;
   privateKey: string;
   hostKey: string;
-  ownKey: boolean;
+  auth: Auth;
 };
 
+/** The sign-in strings. en.json and zh.json carry them; a pack without them reads these English lines. */
+const signInStrings: Record<"auth" | "authAlias" | "authPassword" | "authKey" | "passwordHint" | "keyHint" | "hostKeyOptional", string> = {
+  auth: "Sign-in",
+  authAlias: "SSH alias on this server",
+  authPassword: "Password",
+  authKey: "SSH private key",
+  passwordHint: "The Mac's account password, sent over SSH. Turn on Remote Login on the Mac first. Leave the host key empty to trust the key already saved on this server.",
+  keyHint: "A private key without a passphrase. Leave the host key empty to trust the key already saved on this server.",
+  hostKeyOptional: "Server SSH host public key (optional)",
+};
+const tr = (key: keyof typeof signInStrings) =>
+  Object.hasOwn(en, `remoteDesktop.${key}`) ? t(`remoteDesktop.${key}` as LocaleKey) : signInStrings[key];
+
 function draftOf(desktop?: RemoteDesktopSummary): Draft {
+  const auth: Auth = desktop?.kind === "cua" ? desktop.auth ?? (desktop.privateKeyConfigured ? "key" : "alias") : "alias";
   return {
     kind: desktop?.kind === "cua" ? "cua" : "vnc", name: desktop?.name ?? "", host: desktop?.host ?? "",
     port: desktop?.port?.toString() ?? "", username: desktop?.username ?? "", password: "", certificate: "",
-    privateKey: "", hostKey: "", ownKey: desktop?.privateKeyConfigured ?? false,
+    privateKey: "", hostKey: "", auth,
   };
 }
 
@@ -63,13 +81,15 @@ export function RemoteDesktopSettings() {
     const { id, draft } = editor;
     setError("");
     setPending(true);
+    const secret = draft.password.trim();
     const body = { kind: draft.kind, name: draft.name, host: draft.host, ...(draft.kind === "vnc" ? {
-      port: Number(draft.port || 5900), username: draft.username || undefined, password: draft.password || undefined,
+      port: Number(draft.port || 5900), username: draft.username || undefined, password: secret || undefined,
       certificate: draft.certificate || undefined,
-    } : draft.ownKey ? {
-      port: draft.port ? Number(draft.port) : undefined, username: draft.username,
-      privateKey: draft.privateKey || undefined, hostKey: draft.hostKey || undefined,
-    } : {}) };
+    } : draft.auth === "alias" ? { auth: "alias" } : {
+      auth: draft.auth, port: draft.port ? Number(draft.port) : undefined, username: draft.username,
+      ...(draft.auth === "password" ? { password: secret || undefined } : { privateKey: draft.privateKey.trim() || undefined }),
+      hostKey: draft.hostKey.trim() || undefined,
+    }) };
     try {
       const { desktop } = await api<{ desktop: RemoteDesktopSummary }>(id ? `${remoteDesktopsPath}/${id}` : remoteDesktopsPath, {
         method: id ? "PUT" : "POST", body: JSON.stringify(body),
@@ -93,7 +113,7 @@ export function RemoteDesktopSettings() {
   };
 
   const draft = editor?.draft;
-  const field = (key: keyof Omit<Draft, "kind" | "ownKey">, label: string, options: {
+  const field = (key: keyof Omit<Draft, "kind" | "auth">, label: string, options: {
     type?: string; placeholder?: string; multiline?: boolean; required?: boolean;
   } = {}) => {
     const props = {
@@ -108,6 +128,10 @@ export function RemoteDesktopSettings() {
       {options.multiline ? <textarea {...textProps} rows={3} spellCheck={false} /> : <input {...textProps} type={type} />}
     </label>;
   };
+
+  // An edit keeps the saved password or key when the person leaves the field empty; a new profile must enter one.
+  const saved = editor?.id ? desktops.find(item => item.id === editor.id) : undefined;
+  const hasSecret = draft?.auth === "password" ? saved?.passwordConfigured : draft?.auth === "key" ? saved?.privateKeyConfigured : false;
 
   return <SettingsGroup label={t("place.remote")} block="remote-desktops"><SettingsRows>
     <div className="grid gap-3 px-3 py-3 text-[13px]">
@@ -134,22 +158,34 @@ export function RemoteDesktopSettings() {
               <option value="cua">{t("remoteDesktop.macSsh")}</option>
             </select>
           </label>
-          {draft.kind === "cua" && <label className="flex items-center gap-2">
-            <input type="checkbox" checked={draft.ownKey} onChange={event => setEditor({ ...editor, draft: { ...draft, ownKey: event.target.checked } })} />
-            {t("remoteDesktop.useSshKey")}
+          {draft.kind === "cua" && <label className="grid gap-1">
+            {tr("auth")}
+            <select className={inputClass} value={draft.auth} onChange={event => {
+              const auth = event.target.value as Auth;
+              setEditor({ ...editor, draft: { ...draft, auth, username: "", password: "", privateKey: "", hostKey: "" } });
+            }}>
+              <option value="alias">{tr("authAlias")}</option>
+              <option value="password">{tr("authPassword")}</option>
+              <option value="key">{tr("authKey")}</option>
+            </select>
           </label>}
-          {field("host", t(draft.kind === "cua" && !draft.ownKey ? "remoteDesktop.sshAlias" : "remoteDesktop.host"), { required: true })}
-          {(draft.kind === "vnc" || draft.ownKey) && <>
+          {field("host", t(draft.kind === "cua" && draft.auth === "alias" ? "remoteDesktop.sshAlias" : "remoteDesktop.host"), { required: true })}
+          {(draft.kind === "vnc" || (draft.kind === "cua" && draft.auth !== "alias")) && <>
             {field("port", t("remoteDesktop.port"), { type: "number", placeholder: draft.kind === "vnc" ? "5900" : "22" })}
-            {field("username", t("remoteDesktop.username"), { required: draft.ownKey })}
+            {field("username", t("remoteDesktop.username"), { required: draft.kind === "cua" })}
           </>}
           {draft.kind === "vnc" ? <>
             {field("password", t("remoteDesktop.password"), { type: "password", required: !editor.id })}
             {field("certificate", t("remoteDesktop.certificate"), { multiline: true })}
             <span className="text-ink-secondary">{t("remoteDesktop.vncHint")}</span>
-          </> : draft.ownKey ? <>
-            {field("privateKey", t("remoteDesktop.privateKey"), { multiline: true, required: !editor.id })}
-            {field("hostKey", t("remoteDesktop.hostKey"), { multiline: true, required: !editor.id })}
+          </> : draft.auth === "password" ? <>
+            {field("password", t("remoteDesktop.password"), { type: "password", required: !hasSecret })}
+            {field("hostKey", tr("hostKeyOptional"), { multiline: true })}
+            <span className="text-ink-secondary">{tr("passwordHint")}</span>
+          </> : draft.auth === "key" ? <>
+            {field("privateKey", t("remoteDesktop.privateKey"), { multiline: true, required: !hasSecret })}
+            {field("hostKey", tr("hostKeyOptional"), { multiline: true })}
+            <span className="text-ink-secondary">{tr("keyHint")}</span>
           </> : <span className="text-ink-secondary">{t("remoteDesktop.sshAliasHint")}</span>}
         </fieldset>
         <div className="flex flex-wrap gap-2">
