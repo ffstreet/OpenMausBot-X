@@ -47,6 +47,7 @@ import type { ModelSelectionCheck } from "./bots-create.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface BotPatchRouteDeps {
+  hasRemoteDesktop?(id: string): boolean;
   store: Store;
   cfg: AppConfig;
   registry: Pick<ProviderRegistry, "get">;
@@ -234,6 +235,12 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         } else {
           return json(res, 400, { error: "computer must be null (Auto), cloud, vm, local, browser, or off" });
         }
+      }
+      if (body.remoteDesktopId !== undefined) {
+        if (body.remoteDesktopId === null) patch.remoteDesktopId = undefined;
+        else if (requestedComputer !== "remote" || typeof body.remoteDesktopId !== "string" || !deps.hasRemoteDesktop?.(body.remoteDesktopId)) {
+          return json(res, 400, { error: "Choose an available remote desktop for this bot." });
+        } else patch.remoteDesktopId = body.remoteDesktopId;
       }
       if (normalizedSelection) patch.modelSelection = normalizedSelection;
       // null/"" clears; the id is not checked against the transcript.

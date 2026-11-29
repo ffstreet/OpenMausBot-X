@@ -75,6 +75,7 @@ export interface TaskRouteDeps {
   /** A person opened this conversation (a Team Cloud's Needs you lines for them there are done). */
   threadRead?(auth: RequestAuth, threadId: string): void;
   /** A conversation's model changed (host/no-terminal.ts); `routinesFollow`: the bot's own model changed with it. */
+  hasRemoteDesktop?(id: string): boolean;
   modelSwitched?(botId: string, threadId: string, before: ModelSelection, after: ModelSelection, routinesFollow: boolean): void;
 }
 
@@ -268,7 +269,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be a JSON object" });
       const current = store.projectBotForTask(m[1], m[2]);
       if (!current) return json(res, 404, { error: "no such task" });
-      const allowed = new Set(["title", "projectId", "modelSelection", "updateBotDefault", "resetApprovalToAsk", "approvalMode", "autoApprove", "requireAvailableModel", "pinnedMessageId", "acknowledgeLocalAuto", "archivedAt", "pinned", "snoozedUntil", "surface", "refreshPermissions", "link"]);
+      const allowed = new Set(["title", "projectId", "modelSelection", "updateBotDefault", "resetApprovalToAsk", "approvalMode", "autoApprove", "requireAvailableModel", "pinnedMessageId", "acknowledgeLocalAuto", "archivedAt", "pinned", "snoozedUntil", "surface", "remoteDesktopId", "refreshPermissions", "link"]);
       if (Object.keys(body).some((key) => !allowed.has(key))) return json(res, 400, { error: "unsupported thread setting" });
       const notYours = cloudThreadRefusal(auth, m[2]);
       if (notYours) return json(res, 403, { error: notYours });
@@ -362,10 +363,19 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         if (body.surface === null) {
           patch.surface = undefined;
           patch.surfaceSource = undefined;
+          patch.remoteDesktopId = undefined;
         } else if (parseSurface(body.surface)) {
           patch.surface = parseSurface(body.surface);
           patch.surfaceSource = "user";
+          if (patch.surface !== "remote") patch.remoteDesktopId = undefined;
         } else return json(res, 400, { error: "surface must be cloud, vm, local, browser, remote, or null to follow the bot" });
+      }
+      if (body.remoteDesktopId !== undefined) {
+        if (threadBusy(current.id, current.threadId)) return json(res, 409, { error: "Stop this thread before changing its computer destination." });
+        if (body.remoteDesktopId === null) patch.remoteDesktopId = undefined;
+        else if (body.surface !== "remote" || typeof body.remoteDesktopId !== "string" || !deps.hasRemoteDesktop?.(body.remoteDesktopId)) {
+          return json(res, 400, { error: "Choose an available remote desktop for this conversation." });
+        } else patch.remoteDesktopId = body.remoteDesktopId;
       }
       if (body.pinnedMessageId !== undefined) {
         if (body.pinnedMessageId === null || body.pinnedMessageId === "") patch.pinnedMessageId = undefined;

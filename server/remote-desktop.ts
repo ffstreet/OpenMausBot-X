@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
+import { checkServerIdentity } from "node:tls";
 import { isAbsolute } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { buttons, connect, encodings, Framebuffer, keysymFromChar, keysyms, security, type RfbClient } from "rfb2";
@@ -7,7 +8,10 @@ import type { CloudComputerResult } from "./cloud-computer-tools.ts";
 import { controlRefusal, type ControlState } from "./control-client.ts";
 import { compileToolSchema } from "./mcp-schema-validator.ts";
 
-export type RemoteDesktopConfig = { port: number; credentialsFile: string };
+export type RemoteDesktopConfig = { port: number } & (
+  | { credentialsFile: string }
+  | { host: string; username?: string; password: string; certificate?: string }
+);
 
 export function remoteDesktopConfig(env: NodeJS.ProcessEnv): RemoteDesktopConfig | undefined {
   const port = Number(env.OMB_REMOTE_DESKTOP_PORT);
@@ -101,16 +105,24 @@ export class RemoteDesktop {
 
   async #session(signal: AbortSignal) {
     if (this.#client?.connected && this.#frame) return { client: this.#client, frame: this.#frame };
-    const credentials = await readCredentials(this.#target.credentialsFile)
-      .catch(() => { throw new Error("The remote desktop credential file is missing, invalid or not private."); });
+    const target = this.#target;
+    const credentials = "credentialsFile" in target ? await readCredentials(target.credentialsFile)
+      .catch(() => { throw new Error("The remote desktop credential file is missing, invalid or not private."); })
+      : { username: target.username, password: target.password };
+    const host = "host" in target ? target.host : "127.0.0.1";
+    const loopback = host === "127.0.0.1" || host === "::1";
+    const ca = "certificate" in target ? target.certificate : undefined;
     signal.throwIfAborted();
     // Plain RFB travels only over the operator's loopback forward. Never fall back to an unauthenticated server.
     const handshake = new AbortController();
     const cancel = () => handshake.abort();
     signal.addEventListener("abort", cancel, { once: true });
     const client = await connect({
-      host: "127.0.0.1", port: this.#target.port, ...credentials,
-      security: credentials.username ? [security.ARD, security.X509Plain] : [security.VNC, security.X509Vnc],
+      host, port: target.port, ...credentials,
+      security: credentials.username
+        ? loopback ? [security.ARD, security.X509Plain] : [security.X509Plain]
+        : loopback ? [security.VNC, security.X509Vnc] : [security.X509Vnc],
+      tls: { rejectUnauthorized: true, checkServerIdentity: (_, cert) => checkServerIdentity(host, cert), ...(ca ? { ca } : {}) },
       encodings: [encodings.zrle, encodings.hextile, encodings.raw, encodings.copyRect, encodings.pseudoDesktopSize],
       timeout: timeoutMs, signal: handshake.signal, initialUpdate: false, shared: true, maxClipboardBytes: 0,
     }).catch(() => { throw new Error("The remote desktop could not be reached or authenticated. Check its tunnel and credentials."); })

@@ -1,0 +1,163 @@
+import { useEffect, useState } from "react";
+import { t } from "@/lib/i18n";
+import { api } from "@/state/store";
+import { SettingsGroup, SettingsRows } from "./SettingsPrimitives";
+
+export type RemoteDesktopSummary = {
+  id: string;
+  name: string;
+  kind: "deployment" | "vnc" | "cua";
+  host?: string;
+  port?: number;
+  username?: string;
+  privateKeyConfigured?: boolean;
+  customCertificate?: boolean;
+};
+
+export const remoteDesktopsPath = "/api/remote-desktops";
+export const remoteDesktopName = (desktop: RemoteDesktopSummary) =>
+  desktop.kind === "deployment" ? t("remoteDesktop.deployment") : desktop.name;
+
+type Draft = {
+  kind: "vnc" | "cua";
+  name: string;
+  host: string;
+  port: string;
+  username: string;
+  password: string;
+  certificate: string;
+  privateKey: string;
+  hostKey: string;
+  ownKey: boolean;
+};
+
+function draftOf(desktop?: RemoteDesktopSummary): Draft {
+  return {
+    kind: desktop?.kind === "cua" ? "cua" : "vnc", name: desktop?.name ?? "", host: desktop?.host ?? "",
+    port: desktop?.port?.toString() ?? "", username: desktop?.username ?? "", password: "", certificate: "",
+    privateKey: "", hostKey: "", ownKey: desktop?.privateKeyConfigured ?? false,
+  };
+}
+
+const inputClass = "w-full rounded-lg border border-hairline bg-panel px-3 py-2 text-ink";
+const buttonClass = "rounded-lg bg-control px-3 py-1.5 font-medium text-ink hover:bg-raised disabled:opacity-50";
+
+export function RemoteDesktopSettings() {
+  const [desktops, setDesktops] = useState<RemoteDesktopSummary[]>([]);
+  const [editor, setEditor] = useState<{ id?: string; draft: Draft }>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [removing, setRemoving] = useState<string>();
+  useEffect(() => {
+    const signal = new AbortController();
+    void api<{ desktops: RemoteDesktopSummary[] }>(remoteDesktopsPath, { signal: signal.signal }).then(result => {
+      if (!signal.signal.aborted) setDesktops(result.desktops);
+    }).catch(() => {
+      if (!signal.signal.aborted) setError(t("remoteDesktop.loadFailed"));
+    });
+    return () => signal.abort();
+  }, []);
+
+  const save = async () => {
+    if (!editor) return;
+    const { id, draft } = editor;
+    setError("");
+    setPending(true);
+    const body = { kind: draft.kind, name: draft.name, host: draft.host, ...(draft.kind === "vnc" ? {
+      port: Number(draft.port || 5900), username: draft.username || undefined, password: draft.password || undefined,
+      certificate: draft.certificate || undefined,
+    } : draft.ownKey ? {
+      port: draft.port ? Number(draft.port) : undefined, username: draft.username,
+      privateKey: draft.privateKey || undefined, hostKey: draft.hostKey || undefined,
+    } : {}) };
+    try {
+      const { desktop } = await api<{ desktop: RemoteDesktopSummary }>(id ? `${remoteDesktopsPath}/${id}` : remoteDesktopsPath, {
+        method: id ? "PUT" : "POST", body: JSON.stringify(body),
+      });
+      setDesktops(items => id ? items.map(item => item.id === id ? desktop : item) : [...items, desktop]);
+      setEditor(undefined);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("remoteDesktop.saveFailed"));
+    } finally { setPending(false); }
+  };
+
+  const remove = async (id: string) => {
+    setPending(true);
+    setError("");
+    try {
+      await api(`${remoteDesktopsPath}/${id}`, { method: "DELETE", body: "{}" });
+      setDesktops(items => items.filter(item => item.id !== id));
+      setRemoving(undefined);
+    } catch { setError(t("remoteDesktop.saveFailed")); }
+    finally { setPending(false); }
+  };
+
+  const draft = editor?.draft;
+  const field = (key: keyof Omit<Draft, "kind" | "ownKey">, label: string, options: {
+    type?: string; placeholder?: string; multiline?: boolean; required?: boolean;
+  } = {}) => {
+    const props = {
+      className: inputClass, value: draft?.[key] ?? "", ...options, multiline: undefined, autoComplete: "off",
+      onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        setEditor(current => current && { ...current, draft: { ...current.draft, [key]: event.target.value } });
+      },
+    };
+    const { type, multiline: _multiline, ...textProps } = props;
+    return <label className="grid gap-1">
+      <span>{label}</span>
+      {options.multiline ? <textarea {...textProps} rows={3} spellCheck={false} /> : <input {...textProps} type={type} />}
+    </label>;
+  };
+
+  return <SettingsGroup label={t("place.remote")} block="remote-desktops"><SettingsRows>
+    <div className="grid gap-3 px-3 py-3 text-[13px]">
+      {desktops.map(desktop => <div key={desktop.id} className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1 truncate font-medium text-ink">{remoteDesktopName(desktop)}</span>
+        {desktop.kind !== "deployment" && (removing === desktop.id ? <>
+          <button type="button" className={buttonClass} onClick={() => setRemoving(undefined)}>{t("common.cancel")}</button>
+          <button type="button" className={buttonClass} disabled={pending} onClick={() => void remove(desktop.id)}>{t("remoteDesktop.confirmRemove")}</button>
+        </> : <>
+          <button type="button" className={buttonClass} disabled={pending} onClick={() => setEditor({ id: desktop.id, draft: draftOf(desktop) })}>{t("remoteDesktop.edit")}</button>
+          <button type="button" className={buttonClass} disabled={pending} onClick={() => setRemoving(desktop.id)}>{t("remoteDesktop.remove")}</button>
+        </>)}
+      </div>)}
+      {editor && draft ? <form className="grid gap-3" autoComplete="off" onSubmit={event => { event.preventDefault(); void save(); }}>
+        <fieldset className="grid gap-3" disabled={pending}>
+          {field("name", t("remoteDesktop.name"), { required: true })}
+          <label className="grid gap-1">
+            {t("remoteDesktop.protocol")}
+            <select className={inputClass} value={draft.kind} onChange={event => {
+              const kind = event.target.value === "cua" ? "cua" : "vnc";
+              setEditor({ id: editor.id, draft: { ...draftOf(), name: draft.name, kind } });
+            }}>
+              <option value="vnc">VNC</option>
+              <option value="cua">{t("remoteDesktop.macSsh")}</option>
+            </select>
+          </label>
+          {draft.kind === "cua" && <label className="flex items-center gap-2">
+            <input type="checkbox" checked={draft.ownKey} onChange={event => setEditor({ ...editor, draft: { ...draft, ownKey: event.target.checked } })} />
+            {t("remoteDesktop.useSshKey")}
+          </label>}
+          {field("host", t(draft.kind === "cua" && !draft.ownKey ? "remoteDesktop.sshAlias" : "remoteDesktop.host"), { required: true })}
+          {(draft.kind === "vnc" || draft.ownKey) && <>
+            {field("port", t("remoteDesktop.port"), { type: "number", placeholder: draft.kind === "vnc" ? "5900" : "22" })}
+            {field("username", t("remoteDesktop.username"), { required: draft.ownKey })}
+          </>}
+          {draft.kind === "vnc" ? <>
+            {field("password", t("remoteDesktop.password"), { type: "password", required: !editor.id })}
+            {field("certificate", t("remoteDesktop.certificate"), { multiline: true })}
+            <span className="text-ink-secondary">{t("remoteDesktop.vncHint")}</span>
+          </> : draft.ownKey ? <>
+            {field("privateKey", t("remoteDesktop.privateKey"), { multiline: true, required: !editor.id })}
+            {field("hostKey", t("remoteDesktop.hostKey"), { multiline: true, required: !editor.id })}
+          </> : <span className="text-ink-secondary">{t("remoteDesktop.sshAliasHint")}</span>}
+        </fieldset>
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" className={buttonClass} disabled={pending}>{t("common.save")}</button>
+          <button type="button" className={buttonClass} disabled={pending} onClick={() => setEditor(undefined)}>{t("common.cancel")}</button>
+        </div>
+      </form> : <button type="button" className={`${buttonClass} justify-self-start`} onClick={() => setEditor({ draft: draftOf() })}>{t("remoteDesktop.add")}</button>}
+      {error && <p className="text-danger" role="alert">{error}</p>}
+    </div>
+  </SettingsRows></SettingsGroup>;
+}

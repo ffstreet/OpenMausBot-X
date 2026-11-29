@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, keysyms } from "rfb2";
 import { expect, it } from "vitest";
+import type { WireBot, WireTask } from "../shared/wire.ts";
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-omb.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { createRemoteDesktopProfiles } from "./remote-desktop-profiles.ts";
 
 type ToolDescriptor = { name: string };
 type ToolReply = { result: { isError?: boolean; content: Array<{ data: string }> } };
@@ -82,6 +84,98 @@ it.skipIf(process.platform === "win32")("routes a bot's remote place to authenti
     writeFileSync(finishGate, "ready");
     await fixture?.close();
     await new Promise<void>(resolve => vnc.close(() => resolve()));
+    await removeTempDir(folder);
+  }
+}, 60_000);
+
+it.skipIf(process.platform === "win32")("saves two remote desktops and previews the conversation override", async () => {
+  const password = "fixture-profile-password";
+  const folder = mkdtempSync(join(tmpdir(), "omb-remote-profile-test-"));
+  const finishGate = join(folder, "finish");
+  const desktops = [2, 3].map(width => createServer({ width, height: 2, password }, connection => {
+    connection.on("updateRequest", () => connection.sendUpdate([{
+      type: "pixels", x: 0, y: 0, width, height: 2, data: Buffer.alloc(width * 8, 64),
+    }]));
+  }));
+  let fixture: VerificationServer | undefined;
+  try {
+    const ports = await Promise.all(desktops.map(desktop => new Promise<number>(resolve => {
+      desktop.listen(0, "127.0.0.1", () => resolve((desktop.address() as { port: number }).port));
+    })));
+    fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate });
+    const { url, dataDir } = fixture.info;
+    async function api<T = unknown>(method: string, path: string, body?: unknown, token?: string) {
+      const response = await fetch(url + path, {
+        method, headers: { origin: url, "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      return { status: response.status, body: await response.json() as T };
+    }
+    const profilePath = "/api/remote-desktops";
+    expect(await api("GET", profilePath)).toEqual({ status: 200, body: { desktops: [] } });
+    const ids: string[] = [];
+    for (const [index, port] of ports.entries()) {
+      const saved = await api<{ desktop: { id: string } }>("POST", profilePath, { kind: "vnc", name: `Desktop ${index}`, host: "127.0.0.1", port, password });
+      expect(saved.status).toBe(201);
+      expect(JSON.stringify(saved.body)).not.toContain(password);
+      ids.push(saved.body.desktop.id);
+    }
+    expect((await api<{ remoteDesktopConfigured: boolean }>("GET", "/api/config")).body.remoteDesktopConfigured).toBe(true);
+    const listed = await api<{ desktops: { id: string }[] }>("GET", profilePath);
+    expect(listed.body.desktops.map((profile: { id: string }) => profile.id)).toEqual(ids);
+    expect(JSON.stringify(listed.body)).not.toContain(password);
+    expect(readFileSync(join(dataDir, "remote-desktops.json.enc")).includes(password)).toBe(false);
+    expect(createRemoteDesktopProfiles(dataDir).list().map(profile => profile.id)).toEqual(ids);
+
+    const created = await api<{ bot: WireBot }>("POST", "/api/bots", {
+      name: "Profile switch fixture", useDefaults: false,
+      settings: { computer: "remote", browser: false, approvalMode: "full" },
+      modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
+    });
+    expect(created.status).toBe(201);
+    const { id, threadId } = created.body.bot;
+    const botPath = `/api/bots/${id}`;
+    const threadPath = `${botPath}/tasks/${threadId}`;
+    const imagePath = `${botPath}/remote-desktop/preview?threadId=${threadId}`;
+    expect((await api<{ bot: WireBot }>("PATCH", botPath, { computer: "remote", remoteDesktopId: ids[0] })).body.bot.remoteDesktopId).toBe(ids[0]);
+    const width = async () => {
+      const result = await api<{ png: string }>("GET", imagePath);
+      expect(result.status, JSON.stringify(result.body).slice(0, 300)).toBe(200);
+      return Buffer.from(result.body.png, "base64").readUInt32BE(16);
+    };
+    expect(await width()).toBe(2);
+    const override = await api<{ task: WireTask }>("PATCH", threadPath, { surface: "remote", remoteDesktopId: ids[1] });
+    expect(override.status, JSON.stringify(override.body)).toBe(200);
+    expect(override.body.task.remoteDesktopId).toBe(ids[1]);
+    expect(await width()).toBe(3);
+    expect((await api("GET", `${imagePath}&expectedDesktopId=${ids[0]}`)).status).toBe(409);
+
+    expect((await api("POST", `${botPath}/messages`, { text: "Inspect the chosen desktop", threadId })).status).toBe(202);
+    const dumpPath = join(dataDir, "fake-claude-dump.json");
+    await expect.poll(() => existsSync(dumpPath), { timeout: 15_000 }).toBe(true);
+    const dump = JSON.parse(readFileSync(dumpPath, "utf8"));
+    const token = dump.mcpConfig.mcpServers.computer.env.OMB_MCP_TOKEN_COMPUTER;
+    const captured = await api<ToolReply>("POST", "/api/internal/computer/mcp", { method: "tools/call", params: { name: "screenshot" } }, token);
+    expect(captured.status).toBe(200);
+    expect(Buffer.from(captured.body.result.content[1].data, "base64").readUInt32BE(16)).toBe(3);
+    writeFileSync(finishGate, "ready");
+    await expect.poll(async () => {
+      const { body } = await api<{ bots: WireBot[] }>("GET", "/api/bots?messages=0");
+      return body.bots.find((bot: { id: string }) => bot.id === id)?.busy;
+    }, { timeout: 10_000 }).toBe(false);
+    const restored = await api<{ task: WireTask }>("PATCH", threadPath, { surface: null });
+    expect(restored.body.task.remoteDesktopId).toBeUndefined();
+    expect(await width()).toBe(2);
+
+    expect((await api("PUT", `${profilePath}/${ids[0]}`, {
+      kind: "vnc", name: "Renamed", host: "127.0.0.1", port: ports[0],
+    })).status).toBe(200);
+    expect((await api("DELETE", `${profilePath}/${ids[0]}`)).status).toBe(200);
+    expect((await api("GET", imagePath)).status).not.toBe(200);
+  } finally {
+    writeFileSync(finishGate, "ready");
+    await fixture?.close();
+    await Promise.all(desktops.map(desktop => new Promise<void>(resolve => desktop.close(() => resolve()))));
     await removeTempDir(folder);
   }
 }, 60_000);

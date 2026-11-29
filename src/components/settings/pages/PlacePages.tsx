@@ -20,6 +20,7 @@ import { DisplayNameSetting } from "../../DisplayNameSetting";
 import { DefaultBotSidebarRow } from "../../DefaultBotControls";
 import { EnginesSettings } from "../../EnginesSettings";
 import { ImageGenerationSettings } from "../../ImageGenerationSettings";
+import { RemoteDesktopSettings } from "../../RemoteDesktopSettings";
 import { LocalComputerSection } from "../../LocalComputerSection";
 import { McpCallTimeoutSettings } from "../../McpCallTimeoutSettings";
 import { DefaultBotSettings } from "../../NewBotDialog";
@@ -183,6 +184,7 @@ export function BotsPage() {
 
 export function DesktopsPage() {
   const { ctx, anchor } = useSettingsShell();
+  const remoteDesktops = useStoreSelector(state => state.config?.remoteDesktopManagement);
   const [details, setDetails] = useState(anchor === "desktop-details");
   return <>
     <AdvancedPagePart anchor="browser"><SettingsGroup label={t("settings.desktops.browserSection")} block="browser">
@@ -190,6 +192,7 @@ export function DesktopsPage() {
     </SettingsGroup></AdvancedPagePart>
     <AdvancedPagePart anchor="desktops"><AdminOnly><DesktopKinds /></AdminOnly></AdvancedPagePart>
     <AdvancedPagePart anchor="browser"><BrowserProfilesRow /></AdvancedPagePart>
+    {remoteDesktops && <AdminOnly><RemoteDesktopSettings /></AdminOnly>}
     {ctx.advanced && (
       <AdminOnly>
         <SettingsDisclosureRow id="desktop-details" block="desktop-details" title={t("settings.desktops.detailsTitle")} subtitle={t("settings.desktops.detailsLine")}

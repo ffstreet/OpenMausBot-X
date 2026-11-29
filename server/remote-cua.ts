@@ -1,4 +1,6 @@
-import { isAbsolute } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { ChatMcpClient } from "./drivers/chat-mcp-tools.ts";
 import { serverToolValidator } from "./mcp-schema-validator.ts";
 
@@ -6,6 +8,7 @@ export interface RemoteCuaConfig {
   kind: "cua";
   sshHost: string;
   sshConfigFile?: string;
+  identity?: { username: string; port?: number; privateKey: string; hostKey: string };
 }
 
 export function remoteCuaConfig(env: NodeJS.ProcessEnv): RemoteCuaConfig | undefined {
@@ -47,6 +50,7 @@ export class RemoteCuaDesktop {
   readonly #target: RemoteCuaConfig;
   readonly #life = new AbortController();
   #client?: ChatMcpClient;
+  #identityDir?: string;
   #tools?: Map<string, { tool: NonNullable<ReturnType<typeof desktopTool>>; validate: ReturnType<typeof serverToolValidator>["validate"] }>;
   #queue: Promise<unknown> = Promise.resolve();
 
@@ -58,7 +62,10 @@ export class RemoteCuaDesktop {
 
   stop() {
     this.#life.abort();
-    void this.#disconnect();
+    void this.#disconnect().finally(() => {
+      if (this.#identityDir) rmSync(this.#identityDir, { recursive: true, force: true });
+      this.#identityDir = undefined;
+    }).catch(() => {});
   }
 
   async #disconnect() {
@@ -68,9 +75,24 @@ export class RemoteCuaDesktop {
     await client?.close().catch(() => {});
   }
 
+  #identityArgs() {
+    const { sshHost, sshConfigFile, identity } = this.#target;
+    if (!identity) return sshConfigFile ? ["-F", sshConfigFile] : [];
+    const port = identity.port ?? 22;
+    const dir = this.#identityDir ??= mkdtempSync(join(tmpdir(), "omb-remote-cua-"));
+    const config = join(dir, "config");
+    const knownHosts = join(dir, "known_hosts");
+    const key = join(dir, "identity");
+    writeFileSync(config, "", { mode: 0o600 });
+    writeFileSync(knownHosts, `${port === 22 ? sshHost : `[${sshHost}]:${port}`} ${identity.hostKey}\n`, { mode: 0o600 });
+    writeFileSync(key, `${identity.privateKey}\n`, { mode: 0o600 });
+    return ["-F", config, "-i", key, "-l", identity.username, "-p", String(port), "-o", "IdentitiesOnly=yes",
+      "-o", "IdentityAgent=none", "-o", "GlobalKnownHostsFile=none", "-o", `UserKnownHostsFile=${knownHosts}`];
+  }
+
   async #connect(signal: AbortSignal) {
     if (this.#client && this.#tools) return { client: this.#client, tools: this.#tools };
-    const { sshHost, sshConfigFile } = this.#target;
+    const { sshHost } = this.#target;
     try {
       // Authenticate a fresh SSH connection and keep the remote command fixed to the installed desktop driver's stdio.
       const client = new ChatMcpClient({
@@ -78,7 +100,7 @@ export class RemoteCuaDesktop {
         args: [
           "-T", "-x", "-a", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=yes",
           "-o", "UpdateHostKeys=no", "-o", "ClearAllForwardings=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none",
-          ...(sshConfigFile ? ["-F", sshConfigFile] : []),
+          ...this.#identityArgs(),
           "--", sshHost, "/Applications/CuaDriver.app/Contents/MacOS/cua-driver", "mcp",
         ],
         env: {},
@@ -97,6 +119,21 @@ export class RemoteCuaDesktop {
       await this.#disconnect();
       throw new Error(connectionProblem);
     }
+  }
+
+  async frame(signal: AbortSignal, active: () => void) {
+    const reply: unknown = await this.rpc({ method: "tools/call", params: { name: "get_desktop_state" } }, {
+      active, signal, gate: async () => undefined,
+    });
+    const content = record(reply) && !reply.isError && Array.isArray(reply.content) ? reply.content : [];
+    for (const item of content) {
+      if (!record(item) || item.type !== "image" || typeof item.data !== "string"
+        || item.data.length > 10_700_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(item.data)) continue;
+      if (item.mimeType === "image/png" || item.mimeType === "image/jpeg") {
+        return { png: item.data, format: item.mimeType === "image/png" ? "png" : "jpeg" };
+      }
+    }
+    throw new Error("The remote Mac did not return a screenshot. Check its display and Screen Recording permission.");
   }
 
   rpc(

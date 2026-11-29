@@ -36,6 +36,8 @@ import type { InboxItem, InboxTask } from "./inbox.ts";
 import type { LiveCallRecord, LiveCallState } from "./live-call-wire.ts";
 import type { ForkOrigin, TaskClosedBy, TaskOpenedBy } from "./task-provenance.ts"; import type { RoomThreadCloser } from "./room-threads.ts";
 import type { CompanionEndpointsSnapshot } from "./responses.ts";
+import type { GroupThreadUsage, TaskUsage } from "./task-usage.ts";
+export type { GroupThreadUsage, TaskUsage } from "./task-usage.ts";
 /** What a team bot's main chat is called, beside each person's own chats. */
 export const SHARED_CHAT_TITLE = "Shared chat";
 
@@ -86,26 +88,6 @@ export type MausExpression = string;
  * resumes when the seat frees. It never elevates the bot-level activity and
  * never counts as busy. */
 export type BotActivity = "working" | "waiting-on-you" | "idle" | "no-signal" | "dead" | "parked.computer";
-
-/** What a task has spent, banked once per settled turn. */
-export interface TaskUsage {
-  input: number;
-  output: number;
-  /** cached share of input (context the model re-read) */
-  cachedInput?: number;
-  /** null until any turn reported a cost — most engines never do */
-  costUsd: number | null;
-  turns: number;
-  /** the most recent settled turn on its own */
-  lastTurn?: { input: number; output: number; cachedInput?: number; costUsd: number | null };
-  /** what filled the model's window on the last model call, and the window's size when known */
-  context?: { tokens: number; window?: number };
-}
-
-/** Accounting for the currently displayed room thread, across all speakers. */
-export interface GroupThreadUsage extends TaskUsage {
-  lastSpeaker?: { botId: string; name: string };
-}
 
 export interface BotMovedTo {
   team: { id: string; name: string };
@@ -177,6 +159,8 @@ export interface WireTask extends InboxTask, HandoffStatusField {
   turnStartedAt?: number;
   /** Where this conversation works when pinned; absent = follow the bot. */
   surface?: Surface;
+  /** The saved remote desktop used by this conversation when it pins the remote place. */
+  remoteDesktopId?: string;
   /** The pin above was set by the machine (an Auto turn or the bot's
    * select_computer), not a person, so the next Works on change moves it.
    * Derived at projection, never stored. */
@@ -304,6 +288,8 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   modelSelection: ModelSelection;
   /** where the bot works ("Works on"). Unset = auto. */
   computer?: Surface | "off";
+  /** The saved remote desktop used when the bot works at the remote place. */
+  remoteDesktopId?: string;
   /** Which cloud computer backs computer: "cloud"; absent means Boat. */
   cloudBackend?: CloudBackend;
   /** Auto mode may prepare/start this bot's managed VPS container. */

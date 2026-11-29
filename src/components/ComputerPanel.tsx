@@ -56,6 +56,7 @@ import { openPlaceAction, panelCloudRefusal, placeBlocked, placeFacts, placeHasI
 import type { PlaceActionId, PlaceFacts, PlaceView } from "../../shared/place-view";
 import { t } from "@/lib/i18n";
 import { LocalizedPanelError, panelErrorText } from "@/lib/computer-messages";
+import { RemoteDesktopChoices, RemoteDesktopPreview, useRemoteDesktops } from "./RemoteDesktopPanel";
 
 interface VpsComputerStatus {
   configured: boolean;
@@ -106,6 +107,9 @@ export function ComputerPanel({
   const liveTask = profileBot.tasks?.find((task) => task.threadId === profileBot.threadId);
   const livePlace = effectivePlace(profileBot, liveTask);
   const livePin = personPin(liveTask);
+  const remoteDesktops = useRemoteDesktops(state.config?.remoteDesktopManagement ? state.config : null);
+  const threadRemoteId = livePin === "remote" ? liveTask?.remoteDesktopId : undefined;
+  const remoteDesktopId = threadRemoteId ?? profileBot.remoteDesktopId;
   const threadBot = currentTaskBot(profileBot);
   const connectionKey = `${profileBot.id}:${profileBot.threadId}:${livePlace}:${profileBot.cloudBackend ?? "box"}:${threadBot.modelSelection.instanceId}`;
   const [autoSurface, setAutoSurface] = useState<{ key: string; surface: Bot["computer"] } | null>(null);
@@ -178,6 +182,7 @@ export function ComputerPanel({
   const updateComputerSelection = useCallback((patch: {
     computer?: Bot["computer"] | null;
     cloudBackend?: CloudBackend;
+    remoteDesktopId?: string | null;
     browser?: boolean;
     acknowledgeLocalAuto?: boolean;
   }) => {
@@ -1306,6 +1311,10 @@ export function ComputerPanel({
                 onUnreachable={() => { takeover.leave(); setError(new LocalizedPanelError("computer.err.openDesktop")); }}
               />
             </Suspense>
+          ) : phase === "remote" && state.config?.remoteDesktopManagement ? (
+            <RemoteDesktopPreview key={`${bot.id}:${bot.threadId}:${remoteDesktopId ?? ""}`}
+              url={`${threadPath("remote-desktop/preview")}&expectedDesktopId=${encodeURIComponent(remoteDesktopId ?? "")}`}
+              name={bot.name} active={pageVisible} busy={placeLive} />
           ) : cloudPreviewReady || (bot.computer === "cloud" && phase === "starting") ? (
             <CloudScreenPreview
               key={`${bot.id}:${bot.threadId}:${bot.computer}:${cloudBackend}`}
@@ -1651,6 +1660,11 @@ export function ComputerPanel({
           <MacLocalControl /><WindowsLocalControl />
         </>}
 
+        <RemoteDesktopChoices desktops={remoteDesktops} defaultId={profileBot.computer === "remote" ? profileBot.remoteDesktopId : undefined}
+          threadRemoteId={threadRemoteId} allowOverride={profileBot.computer !== "off"} busy={placeLive}
+          onDefault={id => updateComputerSelection({ computer: id ? "remote" : null, remoteDesktopId: id || null })}
+          onOverride={id => dispatch({ type: "updateTask", botId: profileBot.id, threadId: profileBot.threadId,
+            patch: { surface: id ? "remote" : null, remoteDesktopId: id || null } })} />
         {advanced ? <>
           <div className="mt-4 rounded-xl bg-card p-4">
             <div className="text-[15px] font-medium text-ink">{t("computer.worksOn")}</div>
