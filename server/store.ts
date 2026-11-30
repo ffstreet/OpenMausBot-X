@@ -12,6 +12,7 @@ import { removeBotFolder, soulFile, soulHash, writeSoulMirror } from "./bot-fold
 import type { BotProfilePatch } from "./bot-profile.ts";
 import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, loadBrowserProfileIdAliases } from "./config.ts";
 import * as mdb from "./message-db.ts";
+import { persistMessageFolders } from "./message-db-file-folders.ts";
 import { forgetBotMemoryJournal, journalFile } from "./memory-journal.ts";
 import { runCommand, type Command } from "./commands.ts";
 import { workspaceDir } from "./workspace.ts";
@@ -1779,7 +1780,7 @@ export class Store {
 
   private keepMessageFolders(threadId: string, cwd: string | null): void {
     const thread = this.thread(threadId);
-    mdb.keepMessageFolders(threadId, cwd);
+    persistMessageFolders(threadId, cwd);
     for (const message of thread.messages) {
       if (message.role === "bot" && message.kind === "text" && message.fileCwd === undefined) message.fileCwd = cwd;
     }

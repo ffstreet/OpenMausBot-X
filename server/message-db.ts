@@ -465,11 +465,6 @@ export function appendMessage(threadId: string, message: Message): void {
   });
 }
 
-export function keepMessageFolders(threadId: string, cwd: string | null): void {
-  prepared("UPDATE messages SET json = json_set(json, '$.fileCwd', ?) WHERE thread_id = ? AND role = 'bot' AND kind = 'text' AND json_type(json, '$.fileCwd') IS NULL")
-    .run(cwd, threadId);
-}
-
 export function updateMessage(threadId: string, message: Message): void {
   const json = JSON.stringify(message); prepared("UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ?, search_text = ? WHERE thread_id = ? AND id = ?").run(message.at, message.role, message.kind, message.text ?? null, json, cjkSearchText(message.text), threadId, message.id); messageWritten(json); attachmentNameIndex.written(threadId, message.id, json);
 }
