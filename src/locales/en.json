@@ -12422,5 +12422,14 @@
   "server.github.card.clone": "{bot} couldn't clone {repo}: GitHub isn't connected.",
   "server.github.card.fetch": "{bot} couldn't fetch from {repo}: GitHub isn't connected.",
   "server.github.card.description": "Connect GitHub so {bot} can push its work to your repositories.",
-  "server.github.card.connectInApps": "Connect GitHub from this card in the app on your computer, or in Apps."
+  "server.github.card.connectInApps": "Connect GitHub from this card in the app on your computer, or in Apps.",
+  "updates.channels.title": "Update channels",
+  "updates.channels.fork": "My release channel",
+  "updates.channels.official": "Official channel",
+  "updates.channels.available": "Version {version} available",
+  "updates.channels.upToDate": "Up to date (v{version})",
+  "updates.channels.none": "No releases found",
+  "updates.channels.failed": "Check failed: {error}",
+  "updates.channels.check": "Check channels",
+  "updates.channels.checking": "Checking channels…"
 }

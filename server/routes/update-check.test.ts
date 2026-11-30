@@ -45,14 +45,21 @@ describe("update check route", () => {
   });
 
   it("asks for a fresh lookup only when the request says fresh=1", async () => {
-    const asked: Array<{ fresh?: boolean } | undefined> = [];
-    const base = await serve(async (options?: { fresh?: boolean }) => {
+    const asked: Array<{ fresh?: boolean; includeDesktop?: boolean } | undefined> = [];
+    const base = await serve(async (options?: { fresh?: boolean; includeDesktop?: boolean }) => {
       asked.push(options);
       return { current: "0.1.177", install: "docker", available: false };
     });
     await fetch(`${base}/api/updates/check`);
     await fetch(`${base}/api/updates/check?fresh=1`);
-    expect(asked).toEqual([{ fresh: false }, { fresh: true }]);
+    await fetch(`${base}/api/updates/check?channels=1`);
+    await fetch(`${base}/api/updates/check?fresh=1&channels=1`);
+    expect(asked).toEqual([
+      { fresh: false },
+      { fresh: true },
+      { fresh: false, includeDesktop: true },
+      { fresh: true, includeDesktop: true },
+    ]);
   });
 
   it("reports a failed lookup as a 502 with the reason", async () => {

@@ -6,16 +6,50 @@ import { t } from "./i18n";
 
 export type { ServerUpdateStatus };
 
+export type UpdateSourceId = "fork" | "official";
+
+export interface UpdateChannelStatus {
+  id: UpdateSourceId;
+  repo: string;
+  track: "stable" | "newest" | "release" | "prerelease";
+  latest?: string;
+  available: boolean;
+  releaseUrl?: string;
+  publishedAt?: string;
+  error?: string;
+}
+
 /** GET /api/updates/check (server/update-check.ts). */
 export interface ServerUpdateCheck {
   current: string;
   install: "desktop" | "managed" | "docker" | "podman" | "podman-service" | "npm" | "git" | "unknown";
   channel?: "stable" | "newest";
+  source?: UpdateSourceId;
   latest?: string;
   available: boolean;
   releaseUrl?: string;
   command?: string;
   restart?: boolean;
+  channels?: UpdateChannelStatus[];
+}
+
+export function updateChannelTitle(id: UpdateSourceId): string {
+  return t(id === "fork" ? "updates.channels.fork" : "updates.channels.official");
+}
+
+export function updateChannelStatusText(channel: UpdateChannelStatus): string {
+  if (channel.error) return t("updates.channels.failed", { error: channel.error });
+  if (!channel.latest) return t("updates.channels.none");
+  return channel.available
+    ? t("updates.channels.available", { version: channel.latest })
+    : t("updates.channels.upToDate", { version: channel.latest });
+}
+
+export function formatChannelsSummary(channels?: UpdateChannelStatus[]): string | undefined {
+  if (!channels?.length) return undefined;
+  return channels
+    .map((channel) => `${updateChannelTitle(channel.id)}: ${updateChannelStatusText(channel)}`)
+    .join(" · ");
 }
 
 export type ServerUpdatePhase = "idle" | "checking" | "up-to-date" | "available" | "reload" | "error";
@@ -46,7 +80,7 @@ export function serverUpdateRow(
     const how = otherServer
       ? (check.restart ? "sidebar.update.howOtherRestart" : "sidebar.update.howOther")
       : (check.restart ? "sidebar.update.howRestart" : "sidebar.update.how");
-    const subtitle = check.command ? t(how, { command: check.command }) : undefined;
+    const subtitle = check.command ? t(how, { command: check.command }) : formatChannelsSummary(check.channels);
     const label = otherServer
       ? t("sidebar.update.availableOther", { name: otherServer, version: check.latest })
       : t("sidebar.update.availableServer", { version: check.latest });
@@ -62,12 +96,18 @@ export function serverUpdateRow(
   return { label: t("sidebar.update.check") };
 }
 
-/** X.Y.Z only; anything else is never newer. */
+/** X.Y.Z or X.Y.Z-x<num> only; anything else is never newer. */
 export function newerVersion(a: string, b: string): boolean {
-  const parse = (value: string) => /^v?(\d+)\.(\d+)\.(\d+)$/.exec(value.trim())?.slice(1).map(Number);
+  const parse = (value: string) => {
+    const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-x(\d*))?$/i.exec(value.trim());
+    if (!match) return null;
+    const fork = match[4] === undefined ? 0 : (match[4] ? Number(match[4]) : 1);
+    if (match[4] !== undefined && (!Number.isSafeInteger(fork) || fork < 1)) return null;
+    return [Number(match[1]), Number(match[2]), Number(match[3]), fork] as const;
+  };
   const x = parse(a), y = parse(b);
   if (!x || !y) return false;
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i]! > y[i]!;
+  for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i]! > y[i]!;
   return false;
 }
 

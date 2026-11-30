@@ -1,7 +1,22 @@
 import { join, sep } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { createUpdateChecker, installKind, isNewerVersion, LATEST_RELEASE_URL, STABLE_CHANNEL_URL, updateChannel, updateCommand } from "./update-check.ts";
+import {
+  compareVersions,
+  createUpdateChecker,
+  DEFAULT_FORK_REPO,
+  forkIncludePrerelease,
+  forkReleasesUrl,
+  forkUpdateRepo,
+  installKind,
+  isNewerVersion,
+  LATEST_RELEASE_URL,
+  OFFICIAL_REPO,
+  STABLE_CHANNEL_URL,
+  updateChannel,
+  updateCommand,
+  updateSources,
+} from "./update-check.ts";
 
 const release = (tag: string) =>
   ({ ok: true, status: 200, json: async () => ({ tag_name: tag, html_url: `https://github.com/milind-soni/OpenMausBot/releases/tag/${tag}` }) }) as Response;
@@ -195,5 +210,179 @@ describe("server update check", () => {
     await expect(check()).rejects.toThrow("GitHub answered 403");
     fetch.mockImplementation(async () => release("v0.1.93"));
     expect(await check()).toMatchObject({ available: true, command: "git pull && pnpm install", restart: true });
+  });
+
+  it("orders fork -x<num> versions numerically and relative to their upstream base", () => {
+    expect(isNewerVersion("0.1.186-x2", "0.1.186-x")).toBe(true);
+    expect(isNewerVersion("0.1.186-x", "0.1.186-x1")).toBe(false);
+    expect(isNewerVersion("0.1.187-x2", "0.1.187-x1")).toBe(true);
+    expect(isNewerVersion("0.1.187-x10", "0.1.187-x2")).toBe(true);
+    expect(isNewerVersion("0.1.187-x1", "0.1.186-x4")).toBe(true);
+    // Official release matching the same base as current fork is not an upgrade; a higher official base is.
+    expect(isNewerVersion("0.1.187", "0.1.187-x1")).toBe(false);
+    expect(isNewerVersion("0.1.188", "0.1.187-x1")).toBe(true);
+    expect(isNewerVersion("0.1.187-x1", "0.1.187")).toBe(true);
+    expect(isNewerVersion("0.1.187-x1", "0.1.187-x1-beta.1")).toBe(true);
+    expect(isNewerVersion("0.1.187", "0.1.187-xenon")).toBe(true);
+    expect(compareVersions("0.1.187-x1", "0.1.187-x")).toBe(0);
+  });
+
+  it("parses multi-channel environment settings with sensible defaults", () => {
+    expect(updateSources({})).toEqual(["fork", "official"]);
+    expect(updateSources({ OMB_UPDATE_SOURCES: "both" })).toEqual(["fork", "official"]);
+    expect(updateSources({ OMB_UPDATE_SOURCES: "official,fork" })).toEqual(["official", "fork"]);
+    expect(updateSources({ OMB_UPDATE_SOURCES: "fork" })).toEqual(["fork"]);
+    expect(updateSources({ OMB_UPDATE_SOURCES: "official" })).toEqual(["official"]);
+    expect(updateSources({ OMB_UPDATE_SOURCES: "invalid" })).toEqual(["fork", "official"]);
+    expect(forkUpdateRepo({})).toBe(DEFAULT_FORK_REPO);
+    expect(forkUpdateRepo({ OMB_UPDATE_FORK_REPO: "owner/custom-fork" })).toBe("owner/custom-fork");
+    expect(forkUpdateRepo({ OMB_UPDATE_FORK_REPO: "bad repo/name!" })).toBe(DEFAULT_FORK_REPO);
+    expect(forkIncludePrerelease({})).toBe(false);
+    expect(forkIncludePrerelease({ OMB_UPDATE_FORK_PRERELEASE: "1" })).toBe(true);
+    expect(forkIncludePrerelease({ OMB_UPDATE_FORK_PRERELEASE: "true" })).toBe(true);
+  });
+
+  it("checks both the fork release channel and the official channel in parallel", async () => {
+    const forkList = (items: Array<{ tag_name: string; draft?: boolean; prerelease?: boolean; published_at?: string }>) =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () => items.map((item) => ({
+          ...item,
+          html_url: `https://github.com/${DEFAULT_FORK_REPO}/releases/tag/${item.tag_name}`,
+        })),
+      }) as Response;
+
+    const fetch = vi.fn(async (url: string | URL | Request) => {
+      const target = String(url);
+      if (target === forkReleasesUrl()) {
+        return forkList([
+          { tag_name: "v0.1.187-x3-beta.1", prerelease: true },
+          { tag_name: "v0.1.186-x4", published_at: "2026-11-30T02:00:00Z" },
+          { tag_name: "v0.1.187-x2", published_at: "2026-11-30T06:00:00Z" },
+          { tag_name: "v0.1.187-x99", draft: true },
+        ]);
+      }
+      if (target === STABLE_CHANNEL_URL) return missing;
+      return release("v0.1.187");
+    });
+
+    const check = createUpdateChecker({
+      current: "0.1.187-x1",
+      install: "unknown",
+      sources: ["fork", "official"],
+      fetch,
+    });
+    const result = await check();
+    expect(result).toMatchObject({
+      current: "0.1.187-x1",
+      source: "fork",
+      channel: "newest",
+      latest: "0.1.187-x2",
+      available: true,
+      releaseUrl: `https://github.com/${DEFAULT_FORK_REPO}/releases/tag/v0.1.187-x2`,
+    });
+    expect(result.channels).toEqual([
+      {
+        id: "fork",
+        repo: DEFAULT_FORK_REPO,
+        track: "release",
+        latest: "0.1.187-x2",
+        available: true,
+        releaseUrl: `https://github.com/${DEFAULT_FORK_REPO}/releases/tag/v0.1.187-x2`,
+        publishedAt: "2026-11-30T06:00:00Z",
+      },
+      {
+        id: "official",
+        repo: OFFICIAL_REPO,
+        track: "newest",
+        latest: "0.1.187",
+        available: false,
+        releaseUrl: `https://github.com/${OFFICIAL_REPO}/releases/tag/v0.1.187`,
+      },
+    ]);
+  });
+
+  it("detects a newer official release when the fork channel has not caught up yet", async () => {
+    const fetch = vi.fn(async (url: string | URL | Request) => {
+      const target = String(url);
+      if (target === forkReleasesUrl()) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ tag_name: "v0.1.187-x1", html_url: `https://github.com/${DEFAULT_FORK_REPO}/releases/tag/v0.1.187-x1` }],
+        } as Response;
+      }
+      if (target === STABLE_CHANNEL_URL) return promoted("0.1.188");
+      return release("v0.1.188");
+    });
+    const check = createUpdateChecker({
+      current: "0.1.187-x1",
+      install: "docker",
+      sources: ["fork", "official"],
+      fetch,
+    });
+    const result = await check();
+    expect(result).toMatchObject({
+      source: "official",
+      channel: "stable",
+      latest: "0.1.188",
+      available: true,
+      releaseUrl: `https://github.com/${OFFICIAL_REPO}/releases/tag/v0.1.188`,
+    });
+    expect(result.channels?.map((c) => ({ id: c.id, latest: c.latest, available: c.available }))).toEqual([
+      { id: "fork", latest: "0.1.187-x1", available: false },
+      { id: "official", latest: "0.1.188", available: true },
+    ]);
+  });
+
+  it("keeps working when one channel fails and supports desktop multi-channel queries", async () => {
+    const fetch = vi.fn(async (url: string | URL | Request) => {
+      const target = String(url);
+      if (target === forkReleasesUrl()) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ tag_name: "v0.1.187-x2", html_url: `https://github.com/${DEFAULT_FORK_REPO}/releases/tag/v0.1.187-x2` }],
+        } as Response;
+      }
+      return { ok: false, status: 503, json: async () => ({}) } as Response;
+    });
+    const check = createUpdateChecker({
+      current: "0.1.187-x1",
+      install: "desktop",
+      sources: ["fork", "official"],
+      fetch,
+    });
+    // Default desktop check still performs no network lookup.
+    expect(await check()).toEqual({ current: "0.1.187-x1", install: "desktop", available: false });
+    expect(fetch).not.toHaveBeenCalled();
+
+    // Explicit desktop channel query returns the healthy fork channel alongside the official error.
+    const result = await check({ includeDesktop: true });
+    expect(result).toMatchObject({
+      current: "0.1.187-x1",
+      install: "desktop",
+      source: "fork",
+      latest: "0.1.187-x2",
+      available: true,
+    });
+    expect(result.channels).toEqual([
+      {
+        id: "fork",
+        repo: DEFAULT_FORK_REPO,
+        track: "release",
+        latest: "0.1.187-x2",
+        available: true,
+        releaseUrl: `https://github.com/${DEFAULT_FORK_REPO}/releases/tag/v0.1.187-x2`,
+      },
+      {
+        id: "official",
+        repo: OFFICIAL_REPO,
+        track: "stable",
+        available: false,
+        error: "The stable channel answered 503",
+      },
+    ]);
   });
 });

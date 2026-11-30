@@ -3,12 +3,19 @@ import { useCallback, useEffect, useState } from "react";
 import { unlessRefused } from "@/lib/admin-scope";
 import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
-import { serverUpdateConfirmBody, serverUpdateView, type ServerUpdateCheck, type ServerUpdateStatus, type ServerUpdateView } from "@/lib/server-update";
+import {
+  serverUpdateConfirmBody,
+  serverUpdateView,
+  type ServerUpdateCheck,
+  type ServerUpdateStatus,
+  type ServerUpdateView,
+} from "@/lib/server-update";
 import { ApiError } from "@/state/api";
 import { api } from "@/state/store";
 import type { AppUpdateAnswer } from "@/types/ogb";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SettingRow } from "./SettingsPrimitives";
+import { UpdateChannelRows } from "./UpdateChannelsRows";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 
 const STATUS = "/api/updates/server";
@@ -155,6 +162,7 @@ export function ServerUpdateRow({ title }: { title: string }) {
           )}
         </div>
       </SettingRow>
+      <UpdateChannelRows channels={check?.channels} />
       <ConfirmDialog
         open={confirming}
         title={t("serverUpdate.confirmTitle")}

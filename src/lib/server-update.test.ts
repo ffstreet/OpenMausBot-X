@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import { setLocale } from "./i18n";
-import { newerVersion, SERVER_UPDATE_DEADLINE_MS, serverCheckPhase, serverUpdateConfirmBody, serverUpdateRow, serverUpdateView, type ServerUpdateCheck, type ServerUpdateStatus } from "./server-update";
+import {
+  formatChannelsSummary,
+  newerVersion,
+  SERVER_UPDATE_DEADLINE_MS,
+  serverCheckPhase,
+  serverUpdateConfirmBody,
+  serverUpdateRow,
+  serverUpdateView,
+  type ServerUpdateCheck,
+  type ServerUpdateStatus,
+} from "./server-update";
 
 const check = (patch: Partial<ServerUpdateCheck> = {}): ServerUpdateCheck => ({
   current: "0.1.92",
@@ -215,10 +225,35 @@ describe("the Update server row", () => {
     expect(serverUpdateConfirmBody(3)).toBe(`${body} Bots are answering in 3 chats right now.`);
   });
 
-  it("compares released versions only", () => {
+  it("compares released versions and fork -x<num> versions", () => {
     expect(newerVersion("0.1.151", "0.1.150")).toBe(true);
     expect(newerVersion("0.2.0", "0.1.999")).toBe(true);
     expect(newerVersion("0.1.150", "0.1.150")).toBe(false);
     expect(newerVersion("dev", "0.1.150")).toBe(false);
+    expect(newerVersion("0.1.187-x2", "0.1.187-x1")).toBe(true);
+    expect(newerVersion("0.1.187-x10", "0.1.187-x2")).toBe(true);
+    expect(newerVersion("0.1.187", "0.1.187-x1")).toBe(false);
+    expect(newerVersion("0.1.188", "0.1.187-x1")).toBe(true);
+  });
+
+  it("summarizes multi-channel update status when no single install command applies", () => {
+    const multi = check({
+      current: "0.1.187-x1",
+      install: "unknown",
+      source: "fork",
+      latest: "0.1.187-x2",
+      available: true,
+      channels: [
+        { id: "fork", repo: "ffstreet/OpenMausBot-x", track: "release", latest: "0.1.187-x2", available: true },
+        { id: "official", repo: "milind-soni/OpenMausBot", track: "newest", latest: "0.1.187", available: false },
+      ],
+    });
+    expect(formatChannelsSummary(multi.channels)).toBe(
+      "My release channel: Version 0.1.187-x2 available · Official channel: Up to date (v0.1.187)",
+    );
+    expect(serverUpdateRow("available", multi)).toEqual({
+      label: "Version 0.1.187-x2 available (release notes)",
+      subtitle: "My release channel: Version 0.1.187-x2 available · Official channel: Up to date (v0.1.187)",
+    });
   });
 });

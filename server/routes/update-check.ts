@@ -8,11 +8,11 @@ import { serverVersion } from "../environment.ts";
 import { SERVER_ROOT } from "../proxy-paths.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createServerUpdater, SERVER_UPDATE_DIR, SERVER_UPDATE_DIR_ENV, type ServerUpdater } from "../server-update.ts";
-import { createUpdateChecker, installKind, updateChannel, type UpdateCheck } from "../update-check.ts";
+import { createUpdateChecker, forkIncludePrerelease, forkUpdateRepo, installKind, updateChannel, updateSources, type UpdateCheck } from "../update-check.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface UpdateCheckRouteDeps {
-  check(options?: { fresh?: boolean }): Promise<UpdateCheck>;
+  check(options?: { fresh?: boolean; includeDesktop?: boolean }): Promise<UpdateCheck>;
   server?: ServerUpdater;
   actor?(auth: RequestAuth, req: IncomingMessage): AdminActor;
 }
@@ -35,15 +35,24 @@ export function createUpdateCheckRoutes(deps: UpdateCheckRouteDeps): RouteHandle
     }
     if (path !== "/api/updates/check" || method !== "GET") return PASS;
     try {
-      return json(res, 200, await deps.check({ fresh: url.searchParams.get("fresh") === "1" }));
+      const fresh = url.searchParams.get("fresh") === "1";
+      const includeDesktop = url.searchParams.get("channels") === "1";
+      return json(res, 200, await deps.check(includeDesktop ? { fresh, includeDesktop: true } : { fresh }));
     } catch (error) {
       return json(res, 502, { error: `Could not check for updates: ${error instanceof Error ? error.message : String(error)}` });
     }
   };
 }
 
-export function serverUpdateChecker(where: { desktopManaged: boolean; managed: boolean }): () => Promise<UpdateCheck> {
-  return createUpdateChecker({ current: serverVersion(), install: installKind({ ...where, serverRoot: SERVER_ROOT }), channel: updateChannel() });
+export function serverUpdateChecker(where: { desktopManaged: boolean; managed: boolean }): (options?: { fresh?: boolean; includeDesktop?: boolean }) => Promise<UpdateCheck> {
+  return createUpdateChecker({
+    current: serverVersion(),
+    install: installKind({ ...where, serverRoot: SERVER_ROOT }),
+    channel: updateChannel(),
+    sources: updateSources(),
+    forkRepo: forkUpdateRepo(),
+    includeForkPrerelease: forkIncludePrerelease(),
+  });
 }
 
 /** Both routes' parts for this server: one shared check, and the button where the install has one. */
@@ -56,8 +65,17 @@ export function updateRouteDeps(where: {
 }): UpdateCheckRouteDeps {
   const install = installKind({ ...where, serverRoot: SERVER_ROOT });
   const channel = updateChannel();
-  const check = createUpdateChecker({ current: serverVersion(), install, channel });
+  const sources = updateSources();
+  const check = createUpdateChecker({
+    current: serverVersion(),
+    install,
+    channel,
+    sources,
+    forkRepo: forkUpdateRepo(),
+    includeForkPrerelease: forkIncludePrerelease(),
+  });
   const dir = process.env[SERVER_UPDATE_DIR_ENV]?.trim() || (install === "docker" ? SERVER_UPDATE_DIR : undefined);
-  const server = createServerUpdater({ dir, dataDir: where.dataDir, install, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable: channel === "stable" });
+  const followsOfficialStable = channel === "stable" && sources.length === 1 && sources[0] === "official";
+  const server = createServerUpdater({ dir, dataDir: where.dataDir, install, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable: followsOfficialStable });
   return { check, server, actor: where.actor };
 }

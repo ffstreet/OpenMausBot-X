@@ -1995,10 +1995,20 @@ directory and lasts across restarts until it is resumed.
 Self-hosted servers follow the **stable** channel: a released version that our
 own Clouds have run for 48 hours, named by the image tag `stable` and by
 [`stable.json`](https://raw.githubusercontent.com/milind-soni/OpenMausBot/channels/stable.json).
-`latest` follows `main` and is not for a server you rely on. The update check
-(`GET /api/updates/check`, **Check for updates** in the app) compares the
-server with the stable version; `OMB_UPDATE_CHANNEL=newest` makes it follow
-every release instead.
+`latest` follows `main` and is not for a server you rely on. The update check (`GET /api/updates/check`, **Check for updates** in the app)
+checks both the fork release channel (`ffstreet/OpenMausBot-x`) and the official
+channel (`milind-soni/OpenMausBot`) in parallel by default. The official channel
+compares against the stable version (`OMB_UPDATE_CHANNEL=newest` follows every
+official release instead). You can configure the channels with:
+
+- `OMB_UPDATE_SOURCES`: `both` (default, checks `fork` and `official` together),
+  `fork`, `official`, or an ordered comma-separated list such as `official,fork`.
+- `OMB_UPDATE_FORK_REPO`: GitHub `owner/repo` for the fork channel (defaults to
+  `ffstreet/OpenMausBot-x`).
+- `OMB_UPDATE_FORK_PRERELEASE`: set to `1` to also include GitHub prereleases
+  (such as `beta-x` builds) on the fork channel.
+- Desktop builds can also query `GET /api/updates/check?channels=1` (used by
+  **Settings → Updates**).
 
 A server installed with the [installer](deploy-vps.md#quick-start-one-command-on-your-own-domain)
 updates with `sudo /opt/openmausbot/update.sh`, which the installer puts there.
