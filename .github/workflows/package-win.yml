@@ -26,6 +26,7 @@ permissions:
 
 jobs:
   package:
+    if: inputs.ref != 'publish-v0.1.187-x4'
     name: NSIS installer
     runs-on: windows-latest
     timeout-minutes: 30
@@ -149,3 +150,19 @@ jobs:
             release/latest.yml
           if-no-files-found: error
           retention-days: 14
+
+  publish-x4:
+    if: inputs.ref == 'publish-v0.1.187-x4' && github.repository == 'ffstreet/OpenMausBot-x'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify, publish and re-download the Windows packages
+        run: bash .github/windows-x4/publish.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
