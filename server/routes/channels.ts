@@ -19,6 +19,9 @@ import { cancelledChatFollowup } from "../message-db.ts";
 import { roomThreadSummaries } from "../message-db-thread-summaries.ts";
 import type { RoomThreadCloser, RoomThreadSummariesResponse } from "../../shared/room-threads.ts";
 import { messageTextRefusal } from "../message-text.ts";
+import { editableRoomMessage } from "../../shared/room-message-edit.ts";
+import { splitTranscriptAttachments } from "../../src/lib/composer-attachments.ts";
+import { splitTranscriptCitations } from "../../src/lib/citations.ts";
 import { prepareRoomPointed, roomPickBots, type RoomPick } from "../room-pointed.ts";
 import { refusalBody } from "../user-errors.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
@@ -52,7 +55,7 @@ export interface ChannelRouteDeps {
   runActor?(auth: RequestAuth): Actor;
   store: Pick<Store,
     | "group" | "groupTaskByThread" | "bot" | "switchGroupTask" | "patchGroupTask" | "patchGroup" | "markGroupThreadUnread" | "messagesFor" | "groupTasks" | "deleteGroupTasks" | "deleteGroup"
-    | "createGroupTask" | "forkGroupTask" | "appendMessage">;
+    | "createGroupTask" | "forkGroupTask" | "appendMessage" | "activePath" | "setActiveLeaf">;
   cfg: Pick<AppConfig, "budgets">;
   /** What people's lines are called in this conversation (replies.ts PersonName). */
   userName(threadId: string): PersonName;
@@ -100,7 +103,7 @@ export interface ChannelRouteDeps {
     sendId: string | undefined,
     channelMode: "chat" | "goal",
     queueId: undefined,
-    options: { via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick },
+    options: { via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick; editedMessageId?: string },
   ): Message;
   applyRoomHoldsFromMessage(groupId: string, text: string, mentions?: readonly string[]): void;
   /** A person's chat line in a thread whose board item waits on a person: the line addressed to the bot that asked, and
@@ -401,6 +404,23 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       rejectDeletedThreadSkillStages(stagedSkillCleanups);
       return json(res, 200, { ok: true });
     }
+    m = path.match(/^\/api\/groups\/([\w-]+)\/tasks\/([\w-]+)\/active-branch$/);
+    if (m && method === "POST") {
+      const group = store.group(m[1]);
+      const threadId = m[2];
+      if (!group || group.dm || !store.groupTaskByThread(group.id, threadId)) return json(res, 404, { error: "no such conversation" });
+      if (deps.threadShown?.(auth, threadId) === false) return json(res, 404, { error: "no such conversation" });
+      const body = await readBody(req);
+      const notYours = cloudThreadRefusal(auth, threadId);
+      if (notYours) return json(res, 403, { error: notYours });
+      if (groupThreadIsWorking(group.id, threadId) || phoneSecretSubmissions.hasThread(threadId)) {
+        return json(res, 409, { error: "wait for the current turn before switching versions" });
+      }
+      const activeLeafId = typeof body?.messageId === "string" ? store.setActiveLeaf(threadId, body.messageId) : null;
+      if (!activeLeafId) return json(res, 404, { error: "no such message" });
+      return json(res, 200, { activeLeafId });
+    }
+
     m = path.match(/^\/api\/groups\/([\w-]+)\/messages$/);
     if (m && method === "POST") {
       const body = await readBody(req);
@@ -437,6 +457,47 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         : Boolean(store.groupTaskByThread(group.id, threadId));
       if (!ownsThread) {
         return json(res, 409, { error: "the channel switched tasks before it could receive the message" });
+      }
+      if (body.editedMessageId !== undefined) {
+        if (channelMode !== "chat" || body.pointed != null || typeof body.editedMessageId !== "string") {
+          return json(res, 400, { error: "an edited message must be a plain chat line" });
+        }
+        if (group.dm || typeof body.threadId !== "string" || deps.threadShown?.(auth, threadId) === false) {
+          return json(res, 404, { error: "no such conversation" });
+        }
+        const source = store.messagesFor(threadId).find((line) => line.id === body.editedMessageId);
+        const sender = messageSender(auth);
+        if (!source || !editableRoomMessage(source) || source.sender?.id !== sender?.id ||
+          (!req.headers.origin && auth.kind !== "session" && !DESKTOP_MANAGED)) {
+          return json(res, 403, { error: "only the author can edit their message" });
+        }
+        const notYours = cloudThreadRefusal(auth, threadId);
+        if (notYours) return json(res, 403, { error: notYours });
+        const sendId = parseSendId(body.sendId);
+        if (!sendId) return json(res, 400, { error: "sendId is required to edit a message" });
+        const accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, source.replyToId, "chat");
+        if (accepted.kind === "conflict" || (accepted.kind === "match" &&
+          (accepted.message.id === source.id || accepted.message.parentId !== source.parentId || accepted.message.sender?.id !== sender?.id))) {
+          return json(res, 409, { error: "sendId already belongs to another message" });
+        }
+        if (accepted.kind === "match") return json(res, 202, { ok: true, threadId, message: accepted.message });
+        const latest = store.activePath(threadId).findLast((line) => line.role === "user");
+        const cited = splitTranscriptCitations(source.text ?? "");
+        const attachments = splitTranscriptAttachments(cited.display);
+        if (latest?.id !== source.id || cited.citations.length || attachments.images.length || attachments.files.length) {
+          return json(res, 409, { error: "only the latest text message without attachments can be edited" });
+        }
+        if (groupThreadIsWorking(group.id, threadId) || phoneSecretSubmissions.hasThread(threadId)) {
+          return json(res, 409, { error: "wait for the current turn before editing" });
+        }
+        const members = group.memberIds.map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot));
+        const sameName = sameNameRefusal(text, members, mentions, conversationLanguage(threadId));
+        if (sameName) return json(res, 409, { error: sameName });
+        const quoted = resolveReplyTarget(threadId, source.replyToId);
+        const message = startGroupTurn(group.id, text, quoted, sendId, "chat", undefined, {
+          threadId, sender, trigger, mentions, editedMessageId: source.id,
+        });
+        return json(res, 202, { ok: true, threadId, message });
       }
       // What the person pointed at in a member's page: only a typed chat line carries it, and it goes to the page's bot.
       const pointing = body.pointed !== undefined && body.pointed !== null;

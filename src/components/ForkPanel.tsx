@@ -61,7 +61,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
   const groupTask = group?.tasks?.find((candidate) => candidate.threadId === panel.threadId);
   const task = botTask ?? groupTask;
   const openedBot = bot && botTask ? { ...currentTaskBot(bot, panel.threadId), messages: panel.messages, activeLeafId: panel.activeLeafId, hasMore: false } : null;
-  const openedGroup = group && groupTask ? { ...group, threadId: panel.threadId, messages: panel.messages, hasMore: false,
+  const openedGroup = group && groupTask ? { ...group, threadId: panel.threadId, messages: panel.messages, activeLeafId: panel.activeLeafId, hasMore: false,
     working: groupTask.working ?? false, busyBotId: groupTask.busyBotId ?? null,
     turnStartedAt, pinnedCwd: groupTask.pinnedCwd, pinnedMessageId: groupTask.pinnedMessageId } : null;
   const fork = !beside || Boolean(task?.origin);

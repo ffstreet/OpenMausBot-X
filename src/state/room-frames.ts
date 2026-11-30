@@ -8,7 +8,7 @@ type GroupPatch = Partial<Group> & { id: string };
 
 /** A room frame's fields that describe the room as a whole, not the thread the server has open. */
 function roomFieldsOnly({
-  threadId: _threadId, pinnedCwd: _pinnedCwd, pinnedMessageId: _pinnedMessageId, usage: _usage,
+  threadId: _threadId, activeLeafId: _activeLeafId, pinnedCwd: _pinnedCwd, pinnedMessageId: _pinnedMessageId, usage: _usage,
   memberContext: _memberContext, busyBotId: _busyBotId, turnStartedAt: _turnStartedAt, ...room
 }: GroupPatch): GroupPatch {
   return { ...room, section: room.section };
@@ -46,6 +46,7 @@ export function patchedGroups(groups: Group[], group: GroupPatch): Group[] {
     tasks: patch.tasks ? mergeTaskStamps(g.tasks, patch.tasks) : g.tasks,
     turnTimeoutMinutes: Object.hasOwn(patch, "turnTimeoutMinutes") ? (patch.turnTimeoutMinutes ?? undefined) : g.turnTimeoutMinutes,
     messages: patch.messages ?? g.messages,
+    activeLeafId: patch.activeLeafId !== undefined ? patch.activeLeafId : patch.messages && patch.threadId !== g.threadId ? undefined : g.activeLeafId,
     hasMore: patch.messages ? Boolean(patch.hasMore) : g.hasMore,
   } : g));
 }

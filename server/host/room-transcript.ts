@@ -27,7 +27,7 @@ export function isRoomContextMessage(m: Pick<Message, "kind" | "text" | "digest"
 }
 
 export interface RoomTranscriptDeps {
-  store: Pick<Store, "messagesFor">;
+  store: Pick<Store, "messagesFor" | "activePath">;
   teammateReportContext(requestId: string, readerBotId?: string): string;
 }
 
@@ -38,8 +38,8 @@ export function createRoomTranscript({ store, teammateReportContext }: RoomTrans
     textOverrides?: ReadonlyArray<{ messageId: string; text: string }>,
     readerBotId?: string,
   ): RoomWindow {
-    const messages = store.messagesFor(threadId);
-    const messagesById = new Map(messages.map((message) => [message.id, message]));
+    const messages = store.activePath(threadId);
+    const messagesById = new Map(store.messagesFor(threadId).map((message) => [message.id, message]));
     const overrides = new Map(textOverrides?.map((override) => [override.messageId, override.text]));
     const narration = roomTurnNarrationIds(messages);
     const context = messages.filter(isRoomContextMessage);
