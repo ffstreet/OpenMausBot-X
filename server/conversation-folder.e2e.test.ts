@@ -30,7 +30,8 @@ describe.skipIf(process.platform === "win32")("conversation working folder", () 
     const control = (...args: string[]) => runControlOmb([...args, "--url", url]) as Promise<any>;
     const request = (method: string, path: string, body?: unknown) => fetch(url + path, {
       method,
-      ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      headers: { origin: url, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const api = async <T>(method: string, path: string, body?: unknown) => {
       const response = await request(method, path, body);
@@ -97,6 +98,29 @@ describe.skipIf(process.platform === "win32")("conversation working folder", () 
         expect(await download(threadId, replies[1]!.id)).toBe("new report");
         rmSync(gate);
       }
+
+      const roomThreadId = room.activeTaskId as string;
+      const roomHistory = () => api<{ messages: WireMessage[]; activeLeafId: string }>("GET", `/api/threads/${roomThreadId}/messages?limit=50`);
+      const originalVersion = await roomHistory();
+      const latestQuestion = originalVersion.messages.findLast(({ role }) => role === "user")!;
+      const [oldReply, originalReply] = await readReplies(roomThreadId);
+      writeFileSync(gate, "finish");
+      const edit = await api<{ message: WireMessage }>("POST", `/api/groups/${room.id}/messages`, {
+        threadId: roomThreadId,
+        editedMessageId: latestQuestion.id,
+        text: "Revised request in the new folder",
+        sendId: "room_folder_edit_0123456789",
+      });
+      expect(edit.message.parentId).toBe(latestQuestion.parentId);
+      expect(await control("wait", "--channel", room.id, "--task", roomThreadId, "--timeout", "25")).toMatchObject({ status: "settled" });
+      expect(launched().cwd).toBe(next);
+      const revisedReply = (await readReplies(roomThreadId)).find(({ id }) => id !== oldReply!.id && id !== originalReply!.id)!;
+      expect(await download(roomThreadId, revisedReply.id)).toBe("new report");
+      await api("POST", `/api/groups/${room.id}/tasks/${roomThreadId}/active-branch`, { messageId: latestQuestion.id });
+      expect((await roomHistory()).activeLeafId).toBe(originalVersion.activeLeafId);
+      expect(await download(roomThreadId, oldReply!.id)).toBe("old report");
+      expect(await download(roomThreadId, originalReply!.id)).toBe("new report");
+
       const roomState = await group();
       expect(roomState.cwd).toBe(old);
       expect(roomState.tasks?.find(({ threadId }) => threadId === other.group.threadId)?.pinnedCwd).toBeUndefined();
@@ -104,5 +128,5 @@ describe.skipIf(process.platform === "win32")("conversation working folder", () 
       await fixture.close();
       rmSync(root, { recursive: true, force: true });
     }
-  }, 100_000);
+  }, 120_000);
 });
