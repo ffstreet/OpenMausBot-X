@@ -1,17 +1,22 @@
-import { constants } from "node:fs";
+import { spawn } from "node:child_process";
+import { constants, lstatSync, mkdtempSync, rmSync } from "node:fs";
 import { open } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { checkServerIdentity } from "node:tls";
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { buttons, connect, encodings, Framebuffer, keysymFromChar, keysyms, security, type RfbClient } from "rfb2";
 import type { CloudComputerResult } from "./cloud-computer-tools.ts";
 import { controlRefusal, type ControlState } from "./control-client.ts";
 import { compileToolSchema } from "./mcp-schema-validator.ts";
+import { prepareRemoteSsh, type RemoteSshPassword } from "./remote-ssh.ts";
 
-export type RemoteDesktopConfig = { port: number } & (
-  | { credentialsFile: string }
-  | { host: string; username?: string; password: string; certificate?: string }
-);
+type VncOverSsh = Omit<RemoteSshPassword, "kind"> & { kind: "vnc-ssh"; host: string };
+
+export type RemoteDesktopConfig =
+  | { port: number; credentialsFile: string }
+  | { port: number; host: string; username?: string; password: string; certificate?: string }
+  | VncOverSsh;
 
 export function remoteDesktopConfig(env: NodeJS.ProcessEnv): RemoteDesktopConfig | undefined {
   const port = Number(env.OMB_REMOTE_DESKTOP_PORT);
@@ -70,7 +75,58 @@ function encodePng(frame: Framebuffer) {
 }
 
 const dimensionsAllowed = (width: number, height: number) => width > 0 && height > 0 && width * height <= 8_400_000;
-const timeoutMs = 8_000;
+const handshakeTimeoutMs = 20_000;
+const tunneledHandshakeTimeoutMs = 35_000;
+const actionTimeoutMs = 8_000;
+const tunneledActionTimeoutMs = 20_000;
+
+const sshTunnelStartupMs = 12_000;
+
+async function openVncTunnel(target: VncOverSsh, signal: AbortSignal) {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(sshTunnelStartupMs)]);
+  deadline.throwIfAborted();
+  const dir = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "omb-vnc-"));
+  const path = join(dir, "vnc.sock");
+  const cleanup = () => rmSync(dir, { recursive: true, force: true });
+  let close = cleanup;
+  try {
+    const { command, args, env, dispose } = prepareRemoteSsh(target.host, { ...target, kind: "password" });
+    const disposeTunnel = () => { dispose(); cleanup(); };
+    close = disposeTunnel;
+    const ssh = spawn(command, ["-o", "ClearAllForwardings=no", ...args, "-N", "-o", "NumberOfPasswordPrompts=1", "-o", "ServerAliveInterval=15",
+      "-o", "ServerAliveCountMax=2", "-o", "ExitOnForwardFailure=yes",
+      "-L", `${path}:127.0.0.1:5900`, "--", target.host], {
+      env: { ...process.env, ...env }, stdio: "ignore", windowsHide: true,
+    });
+    close = () => { ssh.kill(); };
+    ssh.on("error", () => {});
+    ssh.once("close", disposeTunnel);
+    await new Promise<void>((resolve, reject) => {
+      const ready = setInterval(check, 40);
+      const failed = () => finish(new Error("The SSH tunnel to the remote desktop could not be opened."));
+      function finish(error?: Error) {
+        clearInterval(ready);
+        deadline.removeEventListener("abort", failed);
+        ssh.removeListener("close", failed);
+        ssh.removeListener("error", failed);
+        if (error) reject(error);
+        else resolve();
+      }
+      function check() {
+        if (lstatSync(path, { throwIfNoEntry: false })?.isSocket()) finish();
+      }
+      ssh.on("error", failed);
+      ssh.once("close", failed);
+      deadline.addEventListener("abort", failed, { once: true });
+      if (deadline.aborted) failed();
+      else check();
+    });
+    return { path, close };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
 
 export class RemoteDesktop {
   readonly #target: RemoteDesktopConfig;
@@ -81,23 +137,29 @@ export class RemoteDesktop {
 
   constructor(target: RemoteDesktopConfig) { this.#target = target; }
 
+  get #tunnel() { return "kind" in this.#target && this.#target.kind === "vnc-ssh" ? this.#target : undefined; }
+  get #handshakeTimeoutMs() { return this.#tunnel ? tunneledHandshakeTimeoutMs : handshakeTimeoutMs; }
+  get #actionTimeoutMs() { return this.#tunnel ? tunneledActionTimeoutMs : actionTimeoutMs; }
+  get previewTimeoutMs() { return (this.#tunnel ? sshTunnelStartupMs : 0) + this.#handshakeTimeoutMs + this.#actionTimeoutMs; }
+
   stop() {
     this.#life.abort();
     this.#client?.destroy();
   }
 
-  act<T>(signal: AbortSignal, active: () => void, action: (client: RfbClient, frame: Framebuffer) => Promise<T> | T): Promise<T> {
+  act<T>(signal: AbortSignal, active: () => void, action: (client: RfbClient, frame: Framebuffer) => Promise<T> | T, limit = this.#actionTimeoutMs): Promise<T> {
     const job = this.#queue.then(async () => {
-      const live = AbortSignal.any([this.#life.signal, signal, AbortSignal.timeout(timeoutMs)]);
+      const live = AbortSignal.any([this.#life.signal, signal]);
       live.throwIfAborted();
       active();
       const { client, frame } = await this.#session(live);
       live.throwIfAborted();
       active();
+      const deadline = AbortSignal.any([live, AbortSignal.timeout(limit)]);
       const abort = () => client.destroy();
-      live.addEventListener("abort", abort, { once: true });
+      deadline.addEventListener("abort", abort, { once: true });
       try { return await action(client, frame); }
-      finally { live.removeEventListener("abort", abort); }
+      finally { deadline.removeEventListener("abort", abort); }
     });
     this.#queue = job.catch(() => {});
     return job;
@@ -106,28 +168,41 @@ export class RemoteDesktop {
   async #session(signal: AbortSignal) {
     if (this.#client?.connected && this.#frame) return { client: this.#client, frame: this.#frame };
     const target = this.#target;
+    const tunnel = this.#tunnel;
     const credentials = "credentialsFile" in target ? await readCredentials(target.credentialsFile)
       .catch(() => { throw new Error("The remote desktop credential file is missing, invalid or not private."); })
       : { username: target.username, password: target.password };
-    const host = "host" in target ? target.host : "127.0.0.1";
+    const host = !tunnel && "host" in target ? target.host : "127.0.0.1";
     const loopback = host === "127.0.0.1" || host === "::1";
     const ca = "certificate" in target ? target.certificate : undefined;
     signal.throwIfAborted();
-    // Plain RFB travels only over the operator's loopback forward. Never fall back to an unauthenticated server.
+    // Plain RFB is restricted to a managed SSH stream or loopback. Never accept an unauthenticated server.
     const handshake = new AbortController();
     const cancel = () => handshake.abort();
     signal.addEventListener("abort", cancel, { once: true });
-    const client = await connect({
-      host, port: target.port, ...credentials,
-      security: credentials.username
-        ? loopback ? [security.ARD, security.X509Plain] : [security.X509Plain]
-        : loopback ? [security.VNC, security.X509Vnc] : [security.X509Vnc],
-      tls: { rejectUnauthorized: true, checkServerIdentity: (_, cert) => checkServerIdentity(host, cert), ...(ca ? { ca } : {}) },
-      encodings: [encodings.zrle, encodings.hextile, encodings.raw, encodings.copyRect, encodings.pseudoDesktopSize],
-      timeout: timeoutMs, signal: handshake.signal, initialUpdate: false, shared: true, maxClipboardBytes: 0,
-    }).catch(() => { throw new Error("The remote desktop could not be reached or authenticated. Check its tunnel and credentials."); })
-      .finally(() => signal.removeEventListener("abort", cancel));
+    let client: RfbClient;
+    let forwarding: Awaited<ReturnType<typeof openVncTunnel>> | undefined;
+    try {
+      if (tunnel) forwarding = await openVncTunnel(tunnel, handshake.signal);
+      client = await connect({
+        ...(forwarding ? { path: forwarding.path } : { host, port: target.port }), ...credentials,
+        security: forwarding ? [security.ARD] : credentials.username
+          ? loopback ? [security.ARD, security.X509Plain] : [security.X509Plain]
+          : loopback ? [security.VNC, security.X509Vnc] : [security.X509Vnc],
+        tls: { rejectUnauthorized: true, checkServerIdentity: (_, cert) => checkServerIdentity(host, cert), ...(ca ? { ca } : {}) },
+        encodings: [encodings.zrle, encodings.hextile, encodings.raw, encodings.copyRect, encodings.pseudoDesktopSize],
+        timeout: this.#handshakeTimeoutMs, signal: handshake.signal, initialUpdate: false, shared: true, maxClipboardBytes: 0,
+      });
+    } catch (cause) {
+      forwarding?.close();
+      throw new Error(tunnel
+        ? "Couldn't connect to the Mac through SSH. Check the SSH host key and account, and allow that account in Screen Sharing."
+        : "The remote desktop could not be reached or authenticated. Check its tunnel and credentials.", { cause });
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
     client.on("error", () => {});
+    if (forwarding) client.once("close", forwarding.close);
     if (!dimensionsAllowed(client.width, client.height)) {
       client.destroy();
       throw new Error("The remote desktop display is too large or unavailable.");

@@ -105,7 +105,7 @@ it("signs in with a password through SSH_ASKPASS, without batch mode, and keeps 
   try {
     await remote.prepare();
     const { args, env, options, flag, host } = launch();
-    identityDirs.add(env.OMB_REMOTE_CUA_PASSWORD_FILE.slice(0, env.OMB_REMOTE_CUA_PASSWORD_FILE.lastIndexOf("/")));
+    identityDirs.add(env.OMB_REMOTE_SSH_PASSWORD_FILE.slice(0, env.OMB_REMOTE_SSH_PASSWORD_FILE.lastIndexOf("/")));
     expect(host).toBe("192.0.2.20");
     expect(options.has("BatchMode")).toBe(false);
     expect(options.get("PubkeyAuthentication")).toBe("no");
@@ -118,11 +118,11 @@ it("signs in with a password through SSH_ASKPASS, without batch mode, and keeps 
     expect(flag("-l")).toBe("fixture-user");
     expect(flag("-p")).toBe("22");
     expect(env.SSH_ASKPASS_REQUIRE).toBe("force");
-    expect(env.SSH_ASKPASS).toBe(env.OMB_REMOTE_CUA_PASSWORD_FILE.replace(/password$/, "askpass"));
-    expect(readFileSync(env.OMB_REMOTE_CUA_PASSWORD_FILE, "utf8")).toBe("fixture-only-password\n");
-    expect(statSync(env.OMB_REMOTE_CUA_PASSWORD_FILE).mode & 0o777).toBe(0o600);
+    expect(env.SSH_ASKPASS).toBe(env.OMB_REMOTE_SSH_PASSWORD_FILE.replace(/password$/, "askpass"));
+    expect(readFileSync(env.OMB_REMOTE_SSH_PASSWORD_FILE, "utf8")).toBe("fixture-only-password\n");
+    expect(statSync(env.OMB_REMOTE_SSH_PASSWORD_FILE).mode & 0o777).toBe(0o600);
     expect(statSync(env.SSH_ASKPASS!).mode & 0o777).toBe(0o700);
-    expect(readFileSync(env.SSH_ASKPASS!, "utf8")).toContain("$OMB_REMOTE_CUA_PASSWORD_FILE");
+    expect(readFileSync(env.SSH_ASKPASS!, "utf8")).toContain("$OMB_REMOTE_SSH_PASSWORD_FILE");
     expect(readFileSync(options.get("UserKnownHostsFile")!, "utf8")).toBe("192.0.2.20 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample\n");
   } finally { remote.stop(); }
 });
@@ -164,7 +164,7 @@ it("removes the temporary password and key files when stopped", async () => {
   const remote = new RemoteCuaDesktop({ kind: "cua", sshHost: "192.0.2.20", identity: { kind: "password", username: "fixture-user", password: "fixture-only-password" } });
   await remote.prepare();
   const { env } = launch();
-  const dir = env.OMB_REMOTE_CUA_PASSWORD_FILE.slice(0, env.OMB_REMOTE_CUA_PASSWORD_FILE.lastIndexOf("/"));
+  const dir = env.OMB_REMOTE_SSH_PASSWORD_FILE.slice(0, env.OMB_REMOTE_SSH_PASSWORD_FILE.lastIndexOf("/"));
   expect(statSync(dir).isDirectory()).toBe(true);
   remote.stop();
   await new Promise(resolve => setTimeout(resolve, 100));

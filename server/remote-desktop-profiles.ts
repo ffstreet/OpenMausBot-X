@@ -1,11 +1,11 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { z } from "zod";
 import { writeFileAtomic } from "./atomic.ts";
 import { decryptBrowserState, encryptBrowserState } from "./browser-sites.ts";
-import type { RemoteCuaIdentity } from "./remote-cua.ts";
+import type { RemoteSshIdentity } from "./remote-ssh.ts";
 
 export const LEGACY_REMOTE_DESKTOP = "deployment";
 const name = z.string().trim().min(1).max(80);
@@ -32,31 +32,54 @@ const hostKey = z.string().trim().max(12_000).regex(/^(?:ssh-(?:ed25519|rsa)|ecd
  * person entered here. A profile saved before `auth` existed is read as `key` when it holds a private key, else `alias`. */
 const auth = z.enum(["alias", "password", "key"]);
 export const cuaAuthOf = (profile: { auth?: z.infer<typeof auth>; privateKey?: string }) => profile.auth ?? (profile.privateKey ? "key" : "alias");
-const cua = z.object({
+const legacyCua = z.object({
   kind: z.literal("cua"), name, host: sshHost, port: port.optional(), username: sshUser.optional(),
   auth: auth.optional(), password: password.optional(), privateKey: sshKey.optional(), hostKey: hostKey.optional(),
 }).strict();
-export const remoteDesktopInput = z.discriminatedUnion("kind", [vnc, cua]);
-const storedProfile = z.discriminatedUnion("kind", [
-  vnc.extend({ id: z.string().uuid(), password }),
-  cua.extend({ id: z.string().uuid() }),
-]);
+const cua = legacyCua.extend({ autoUnlock: z.boolean().optional() });
+const vncSsh = z.object({
+  kind: z.literal("vnc-ssh"), name, host, port: port.optional(), username: sshUser,
+  password: password.refine(value => !/[\r\n]/.test(value)).optional(), hostKey: hostKey.optional(),
+  autoUnlock: z.boolean().optional(),
+}).strict();
+export const remoteDesktopInput = z.discriminatedUnion("kind", [vnc, cua, vncSsh]);
+const idSchema = z.string().uuid();
+const storedVnc = vnc.extend({ id: idSchema, password });
+const storedLegacyCua = legacyCua.extend({ id: idSchema });
+const storedCua = cua.extend({ id: idSchema });
+const storedTunnel = vncSsh.extend({ id: idSchema, password: vncSsh.shape.password.unwrap() });
+const storedProfile = z.discriminatedUnion("kind", [storedVnc, storedCua, storedTunnel]);
+const legacyProfile = z.discriminatedUnion("kind", [storedVnc, storedLegacyCua]);
 const fileSchema = z.object({ version: z.literal(1), profiles: z.array(storedProfile).max(50) });
+const extensionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("tunnel"), profile: storedTunnel, replaces: z.string().optional() }),
+  z.object({ kind: z.literal("unlock"), id: idSchema, matches: z.string() }),
+]);
+const extensionFileSchema = z.object({ version: z.literal(1), profiles: z.array(extensionSchema).max(100) });
 
 export type RemoteDesktopInput = z.infer<typeof remoteDesktopInput>;
 export type SavedRemoteDesktop = z.infer<typeof storedProfile>;
+type LegacyProfile = z.infer<typeof legacyProfile>;
+type Extension = z.infer<typeof extensionSchema>;
+
+const fingerprint = (profile: LegacyProfile) => createHash("sha256").update(JSON.stringify(legacyProfile.parse(profile))).digest("hex");
+const extensionId = (entry: Extension) => entry.kind === "tunnel" ? entry.profile.id : entry.id;
 
 function summary(profile: SavedRemoteDesktop) {
   if (profile.kind === "cua") {
     const { privateKey, password: secret, hostKey: _hostKey, ...visible } = profile;
     return { ...visible, auth: cuaAuthOf(profile), privateKeyConfigured: Boolean(privateKey), passwordConfigured: Boolean(secret) };
   }
+  if (profile.kind === "vnc-ssh") {
+    const { password: _password, hostKey: _hostKey, ...visible } = profile;
+    return { ...visible, passwordConfigured: true };
+  }
   const { password: _password, certificate, ...visible } = profile;
   return { ...visible, customCertificate: Boolean(certificate) };
 }
 
 /** The sign-in a saved Mac profile stands for, or undefined for the server's own ssh configuration. */
-export function cuaIdentity(profile: z.infer<typeof cua>): RemoteCuaIdentity | undefined {
+export function cuaIdentity(profile: z.infer<typeof cua>): RemoteSshIdentity | undefined {
   const mode = cuaAuthOf(profile);
   const common = { ...(profile.port ? { port: profile.port } : {}), ...(profile.hostKey ? { hostKey: profile.hostKey } : {}) };
   if (mode === "password") return profile.username && profile.password
@@ -68,19 +91,20 @@ export function cuaIdentity(profile: z.infer<typeof cua>): RemoteCuaIdentity | u
 
 export function createRemoteDesktopProfiles(dataDir: string) {
   const file = join(dataDir, "remote-desktops.json.enc");
+  const extensionsFile = join(dataDir, "remote-desktop-ssh.json.enc");
   const keyFile = join(dataDir, "remote-desktops-key");
 
-  function read() {
+  function read<T>(path: string, schema: z.ZodType<{ version: 1; profiles: T[] }>): T[] {
     let data: Buffer;
-    try { data = readFileSync(file); }
+    try { data = readFileSync(path); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
     }
-    return fileSchema.parse(JSON.parse(decryptBrowserState(data, readFileSync(keyFile, "utf8")))).profiles;
+    return schema.parse(JSON.parse(decryptBrowserState(data, readFileSync(keyFile, "utf8")))).profiles;
   }
 
-  function write(profiles: SavedRemoteDesktop[]) {
+  function write(path: string, profiles: LegacyProfile[] | Extension[]) {
     let key: string;
     try { key = readFileSync(keyFile, "utf8"); }
     catch (error) {
@@ -88,17 +112,52 @@ export function createRemoteDesktopProfiles(dataDir: string) {
       key = randomBytes(32).toString("hex");
       writeFileAtomic(keyFile, key, { mode: 0o600 });
     }
-    writeFileAtomic(file, encryptBrowserState(JSON.stringify({ version: 1, profiles }), key), { mode: 0o600 });
+    writeFileAtomic(path, encryptBrowserState(JSON.stringify({ version: 1, profiles }), key), { mode: 0o600 });
+  }
+
+  function state() {
+    const stored = read(file, fileSchema);
+    const extensions = new Map(read(extensionsFile, extensionFileSchema).map(entry => [extensionId(entry), entry]));
+    const legacy = new Map<string, LegacyProfile>();
+    let migratePreview = false;
+    for (const profile of stored) {
+      if (profile.kind === "vnc-ssh") {
+        migratePreview = true;
+        extensions.set(profile.id, { kind: "tunnel", profile });
+        continue;
+      }
+      const compatible = legacyProfile.parse(profile.kind === "cua"
+        ? Object.fromEntries(Object.entries(profile).filter(([key]) => key !== "autoUnlock")) : profile);
+      legacy.set(compatible.id, compatible);
+      if (profile.kind === "cua" && profile.autoUnlock !== undefined) {
+        migratePreview = true;
+        if (profile.autoUnlock) extensions.set(profile.id, { kind: "unlock", id: profile.id, matches: fingerprint(compatible) });
+      }
+    }
+    // Earlier builds can keep editing the legacy file without discarding new profiles.
+    const profiles = new Map<string, SavedRemoteDesktop>(legacy);
+    for (const [id, entry] of extensions) {
+      const base = legacy.get(id);
+      const matches = base ? fingerprint(base) : undefined;
+      if (entry.kind === "tunnel" && entry.replaces === matches) profiles.set(id, entry.profile);
+      else if (entry.kind === "unlock" && base?.kind === "cua" && entry.matches === matches) profiles.set(id, { ...base, autoUnlock: true });
+      else extensions.delete(id);
+    }
+    if (migratePreview) {
+      write(extensionsFile, [...extensions.values()]);
+      write(file, [...legacy.values()]);
+    }
+    return { legacy, extensions, profiles };
   }
 
   return {
-    list: () => read().map(summary),
-    get: (id: string) => read().find(profile => profile.id === id),
+    list: () => [...state().profiles.values()].map(summary),
+    get: (id: string) => state().profiles.get(id),
     save(input: RemoteDesktopInput, id?: string) {
-      const profiles = read();
-      const existing = id ? profiles.find(profile => profile.id === id) : undefined;
+      const { legacy, extensions, profiles } = state();
+      const existing = id ? profiles.get(id) : undefined;
       if (id && !existing) return { ok: false, error: "Remote desktop not found.", status: 404 } as const;
-      if (!id && profiles.length >= 50) return { ok: false, error: "A workspace can save up to 50 remote desktops.", status: 409 } as const;
+      if (!id && profiles.size >= 50) return { ok: false, error: "A workspace can save up to 50 remote desktops.", status: 409 } as const;
       const key = id ?? randomUUID();
       let profile: SavedRemoteDesktop;
       if (input.kind === "vnc") {
@@ -107,15 +166,24 @@ export function createRemoteDesktopProfiles(dataDir: string) {
         const value = input.password ?? prior?.password;
         if (!value) return { ok: false, error: "Enter the VNC password for this address and account.", status: 400 } as const;
         profile = { ...input, id: key, password: value, certificate: input.certificate ?? prior?.certificate };
+      } else if (input.kind === "vnc-ssh") {
+        const sameHost = existing?.kind === "vnc-ssh" && existing.host === input.host
+          && (existing.port ?? 22) === (input.port ?? 22) ? existing : undefined;
+        const pin = input.hostKey ?? sameHost?.hostKey;
+        const prior = sameHost?.username === input.username && sameHost.hostKey === pin ? sameHost : undefined;
+        const value = input.password ?? prior?.password;
+        if (!value) return { ok: false, error: "Enter the SSH password for this address and account.", status: 400 } as const;
+        profile = { ...input, id: key, password: value, hostKey: pin };
       } else {
         // An edit keeps what the saved profile had for the same host, port, account and sign-in; a change of any of
         // those starts over, so a password or key never travels to another account unnoticed.
-        const prior = existing?.kind === "cua" && existing.host === input.host && existing.port === input.port
+        const sameAccount = existing?.kind === "cua" && existing.host === input.host && existing.port === input.port
           && existing.username === input.username && cuaAuthOf(existing) === (input.auth ?? cuaAuthOf(input)) ? existing : undefined;
         const mode = input.auth ?? cuaAuthOf(input);
+        const pin = input.hostKey ?? sameAccount?.hostKey;
+        const prior = sameAccount?.hostKey === pin ? sameAccount : undefined;
         const secret = input.password ?? prior?.password;
         const identity = input.privateKey ?? prior?.privateKey;
-        const pin = input.hostKey ?? prior?.hostKey;
         if (mode === "password" && !(input.username && secret)) {
           return { ok: false, error: "Enter the SSH username and password, or use a configured SSH alias.", status: 400 } as const;
         }
@@ -125,19 +193,38 @@ export function createRemoteDesktopProfiles(dataDir: string) {
         profile = {
           kind: "cua", id: key, name: input.name, host: input.host,
           ...(mode === "password" ? { auth: mode } : {}),
+          ...(mode === "password" && input.autoUnlock ? { autoUnlock: true } : {}),
           ...(input.port ? { port: input.port } : {}), ...(input.username ? { username: input.username } : {}),
           ...(mode === "password" ? { password: secret! } : {}), ...(mode === "key" ? { privateKey: identity! } : {}),
           ...(pin ? { hostKey: pin } : {}),
         };
       }
-      write(existing ? profiles.map(item => item.id === key ? profile : item) : [...profiles, profile]);
+      const prior = legacy.get(key);
+      if (profile.kind !== "vnc-ssh" && !prior && legacy.size >= 50) {
+        return { ok: false, error: "A workspace can save up to 50 VNC or Mac SSH profiles.", status: 409 } as const;
+      }
+      if (profile.kind === "vnc-ssh") {
+        extensions.set(key, { kind: "tunnel", profile, replaces: prior ? fingerprint(prior) : undefined });
+        write(extensionsFile, [...extensions.values()]);
+      } else {
+        const { autoUnlock, ...fields } = profile.kind === "cua" ? profile : { ...profile, autoUnlock: false };
+        const compatible = legacyProfile.parse(fields);
+        const matches = fingerprint(compatible);
+        const hadExtension = extensions.delete(key);
+        if (autoUnlock) extensions.set(key, { kind: "unlock", id: key, matches });
+        if (hadExtension || autoUnlock) write(extensionsFile, [...extensions.values()]);
+        if (!prior || fingerprint(prior) !== matches) {
+          legacy.set(key, compatible);
+          write(file, [...legacy.values()]);
+        }
+      }
       return { ok: true, profile: summary(profile) } as const;
     },
     remove(id: string) {
-      const profiles = read();
-      const remaining = profiles.filter(profile => profile.id !== id);
-      if (remaining.length === profiles.length) return false;
-      write(remaining);
+      const { legacy, extensions, profiles } = state();
+      if (!profiles.has(id)) return false;
+      if (legacy.delete(id)) write(file, [...legacy.values()]);
+      if (extensions.delete(id)) write(extensionsFile, [...extensions.values()]);
       return true;
     },
   };
