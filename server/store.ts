@@ -49,6 +49,8 @@ import { branchLeafFrom } from "../shared/conversation-branch.ts";
 import { createThreadBotIndex } from "./thread-bot-index.ts";
 import { afterNewLine } from "./room-thread-close.ts";
 import { activeGroupTask, groupTaskByThread, groupTasks, migrateGroupTaskRead, mirrorActiveGroupTask, refreshGroupUnread, setGroupTaskRead, syncGroupReadPatch } from "./group-task-state.ts";
+import { ACTIVITY_BUSY, BotActivityStore } from "./bot-activity.ts";
+export { ACTIVITY_BUSY } from "./bot-activity.ts";
 export { titleFromMessage, UNTITLED_TASK } from "./thread-title.ts";
 export { threadTitleFrom, UNTITLED_THREAD } from "./task-record.ts";
 export type {
@@ -121,7 +123,6 @@ export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number
 export type GroupTaskPatch = Partial<Pick<GroupTaskRecord, "title" | "pinned">> & { turnTimeoutMinutes?: number | null; archivedAt?: number | null; activity?: "waiting-on-you" | null; closed?: { at: number; by: NonNullable<GroupTaskRecord["closedBy"]> } | null };
 
 
-export const ACTIVITY_BUSY: ReadonlySet<BotActivity> = new Set(["working", "waiting-on-you", "no-signal"]);
 
 export type StoreChange =
   | { type: "sections" }
@@ -275,9 +276,7 @@ export class Store {
   private registeringInitialSections = true;
   /** Where bots, rooms and their threads are saved (server/registry-store.ts). */
   private readonly registry: RegistryStore = new JsonRegistry();
-  /** Clearing this slot must not clear a concurrently running task's activity. */
-  private legacyActivities = new Map<string, BotActivity>();
-  private roomActivities = new Map<string, Map<string, BotActivity>>();
+  private readonly activities = new BotActivityStore((id) => this.own(id), (botId) => this.emit({ type: "bot", botId }));
 
   constructor(
     defaultSelection: () => ModelSelection,
@@ -1430,8 +1429,7 @@ export class Store {
     // Persist removal before deleting data: a failed save must leave the bot recoverable.
     this.registry.deleteOwner({ kind: "bot", id }, () => this.saveBots(nextBots));
     this.bots = nextBots;
-    this.legacyActivities.delete(id);
-    this.roomActivities.delete(id);
+    this.activities.delete(id);
     const rooms = this.groups.filter((g) => !g.dm && g.memberIds.includes(id));
     for (const g of rooms) {
       g.memberIds = g.memberIds.filter((member) => member !== id);
@@ -1599,29 +1597,15 @@ export class Store {
   }
 
   setActivity(botId: string, activity: BotActivity): BotRecord | null {
-    const bot = this.own(botId);
-    if (!bot) return null;
-    if ((this.legacyActivities.get(botId) ?? "idle") === activity) return bot;
-    this.legacyActivities.set(botId, activity);
-    this.refreshBotActivity(bot);
-    this.emit({ type: "bot", botId });
-    return bot;
+    return this.activities.setLegacy(botId, activity);
   }
 
   roomActivity(botId: string, threadId: string): BotActivity | undefined {
-    return this.roomActivities.get(botId)?.get(threadId);
+    return this.activities.roomActivity(botId, threadId);
   }
 
   setRoomActivity(botId: string, threadId: string, activity: BotActivity): void {
-    const bot = this.own(botId);
-    if (!bot || (this.roomActivity(botId, threadId) ?? "idle") === activity) return;
-    const rooms = this.roomActivities.get(botId) ?? new Map<string, BotActivity>();
-    if (activity === "idle") rooms.delete(threadId);
-    else rooms.set(threadId, activity);
-    if (rooms.size) this.roomActivities.set(botId, rooms);
-    else this.roomActivities.delete(botId);
-    this.refreshBotActivity(bot);
-    this.emit({ type: "bot", botId });
+    this.activities.setRoom(botId, threadId, activity);
   }
 
   setTaskActivity(botId: string, threadId: string, activity: BotActivity, noTurnRunning = false): BotRecord | null {
@@ -1639,17 +1623,9 @@ export class Store {
       task.snoozedUntil = undefined;
       this.saveBots();
     }
-    this.refreshBotActivity(bot);
+    this.activities.refresh(bot);
     this.emit({ type: "bot", botId, threadId });
     return bot;
-  }
-
-  private refreshBotActivity(bot: BotRecord) {
-    const liveActivities = [this.legacyActivities.get(bot.id) ?? "idle", ...this.roomActivities.get(bot.id)?.values() ?? []];
-    const activities = [...liveActivities, ...(bot.tasks ?? []).map((task) => task.activity)];
-    bot.activity = (["waiting-on-you", "no-signal", "working", "dead"] as const)
-      .find((activity) => activities.includes(activity)) ?? "idle";
-    bot.busy = liveActivities.some((activity) => ACTIVITY_BUSY.has(activity)) || (bot.tasks ?? []).some((task) => task.busy);
   }
 
   /** Makes `id` its scope's one Chief (its owner's on a Team Cloud, else its department's), or with no `id` leaves
@@ -2256,7 +2232,7 @@ export class Store {
       bot.tasks = kept.includes(visible) ? kept : [visible, ...kept];
       if (doomed.has(bot.threadId) || this.taskByThread(botId, bot.threadId)?.routineRunId) this.mirrorActiveTask(bot, visible);
       bot.unread = bot.tasks.some(taskCountsAsBotUnread);
-      this.refreshBotActivity(bot);
+      this.activities.refresh(bot);
     }));
     for (const id of deleted) this.deleteThreadRecord(id, true);
     this.emit({ type: "bot", botId });
