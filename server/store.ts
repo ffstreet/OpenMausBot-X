@@ -58,7 +58,7 @@ export type {
 export type { GroupTask as GroupTaskRecord, BotProject as BotProjectRecord } from "../shared/wire.ts";
 export type { InstalledPlaybook, InstalledPackageMetadata, MausColor, MausExpression } from "../shared/wire.ts";
 
-export type Message = WireMessage & { /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string };
+export type Message = WireMessage & { /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; fileCwd?: string | null };
 
 export interface GroupPackageStamp {
   installId: string;
@@ -113,12 +113,12 @@ const ASK_NOW = { approvalMode: "ask" as const, autoApprove: false, alwaysAllow:
 
 const TASK_PATCH_FIELDS = [
   "title", "projectId", "modelSelection", "approvalMode", "autoApprove", "alwaysAllow",
-  "unread", "heldUnread", "lastReadMessageId", "rewound", "archivedAt", "pinned", "pinnedMessageId", "resumeCursors", "lastInstanceId", "cwd",
+  "unread", "heldUnread", "lastReadMessageId", "rewound", "archivedAt", "pinned", "pinnedMessageId", "resumeCursors", "lastInstanceId", "cwd", "nextCwd",
   "routineRunId", "surface", "surfaceSource", "remoteDesktopId", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "usage", "setupRequest", "botApi", "botApiAsOwner", "outside",
 ] as const satisfies readonly (keyof TaskRecord)[];
 export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number]>>;
 
-export type GroupTaskPatch = Partial<Pick<GroupTaskRecord, "title" | "pinned">> & { turnTimeoutMinutes?: number | null; archivedAt?: number | null; activity?: "waiting-on-you" | null; closed?: { at: number; by: NonNullable<GroupTaskRecord["closedBy"]> } | null };
+export type GroupTaskPatch = Partial<Pick<GroupTaskRecord, "title" | "pinned" | "nextCwd">> & { turnTimeoutMinutes?: number | null; archivedAt?: number | null; activity?: "waiting-on-you" | null; closed?: { at: number; by: NonNullable<GroupTaskRecord["closedBy"]> } | null };
 
 
 export const ACTIVITY_BUSY: ReadonlySet<BotActivity> = new Set(["working", "waiting-on-you", "no-signal"]);
@@ -994,6 +994,7 @@ export class Store {
     if (!group || !task) return null;
     this.commitGroupChange(group, "the thread change", () => {
       if (patch.title !== undefined) task.title = patch.title.trim().slice(0, 80) || UNTITLED_TASK;
+      if (patch.nextCwd !== undefined) task.nextCwd = patch.nextCwd;
       if (patch.pinned) task.pinned = true; else if (patch.pinned === false) delete task.pinned; if (patch.activity) task.activity = patch.activity; else if (patch.activity === null) delete task.activity;
       for (const key of ["turnTimeoutMinutes", "archivedAt"] as const) if (patch[key] === null) delete task[key]; else if (patch[key] !== undefined) task[key] = patch[key];
       if (patch.closed) Object.assign(task, { closedAt: patch.closed.at, closedBy: structuredClone(patch.closed.by) }); else if (patch.closed === null) { delete task.closedAt; delete task.closedBy; }
@@ -1837,6 +1838,41 @@ export class Store {
     saveRegistryFor("bots.json", "the thread's usage", () => this.saveBotThread(botId, threadId, "later"));
     this.emit({ type: "bot", botId, threadId });
     return task.usage;
+  }
+
+  private keepMessageFolders(threadId: string, cwd: string | null): void {
+    const thread = this.thread(threadId);
+    mdb.keepMessageFolders(threadId, cwd);
+    for (const message of thread.messages) {
+      if (message.role === "bot" && message.kind === "text" && message.fileCwd === undefined) message.fileCwd = cwd;
+    }
+  }
+
+  applyTaskCwd(botId: string, threadId: string): void {
+    const bot = this.own(botId);
+    const task = bot && this.taskByThread(botId, threadId);
+    if (!task?.nextCwd) return;
+    if (task.nextCwd === task.cwd) {
+      this.patchTask(botId, threadId, { nextCwd: undefined });
+      return;
+    }
+    this.keepMessageFolders(threadId, task.cwd === undefined ? bot?.cwd ?? null : task.cwd);
+    this.patchTask(botId, threadId, { cwd: task.nextCwd, nextCwd: undefined, resumeCursors: {}, lastInstanceId: undefined });
+  }
+
+  applyGroupTaskCwd(groupId: string, threadId: string): void {
+    const group = this.group(groupId);
+    const task = this.groupTaskByThread(groupId, threadId);
+    if (!group || !task?.nextCwd) return;
+    const cwd = task.nextCwd;
+    const previous = task.pinnedCwd === undefined ? group.cwd ?? null : task.pinnedCwd;
+    if (cwd !== previous) this.keepMessageFolders(threadId, previous);
+    this.commitGroupChange(group, "the conversation's folder", () => {
+      task.pinnedCwd = cwd;
+      delete task.nextCwd;
+      if (group.threadId === threadId) group.pinnedCwd = cwd;
+    });
+    this.emit({ type: "group", groupId });
   }
 
   unpinTaskCwd(threadId: string): boolean {

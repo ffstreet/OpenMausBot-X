@@ -107,6 +107,8 @@ export interface WireTask extends InboxTask, HandoffStatusField {
   /** The first message already drove a title attempt for this thread, so a
    * later one does not rename a thread the person may have retitled. */
   titleFromFirstMessage?: true;
+  /** The folder selected for the next new turn. */
+  nextCwd?: string;
   /** Team Cloud only: this is the bot's main chat, everyone's who sees the bot. Its title is SHARED_CHAT_TITLE on every
    * person's copy, whatever is stored, and it can't be renamed. */
   sharedChat?: true;
@@ -799,6 +801,7 @@ export interface GroupTask {
   title: string;
   createdAt: number;
   pinnedCwd?: string | null;
+  nextCwd?: string;
   pinnedMessageId?: string;
   /** The person pinned this channel thread above the update-ordered list. */
   pinned?: boolean;

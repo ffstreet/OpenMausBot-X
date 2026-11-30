@@ -40,6 +40,7 @@ import { sameNameRefusal, sameNameRefusalForBots } from "../same-name-mentions.t
 import { conversationLanguage } from "../server-lines.ts";
 import { bulkDeleteThreadIds, outsideClosedScope, type BulkDeleteRefusal } from "./bulk-delete.ts";
 import { FORK_BUSY, FORK_NO_TEXT, parseForkRequest } from "./fork-request.ts";
+import { validateConversationCwd } from "../bot-cwd.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { sawThread } from "../thread-presence.ts";
 import { readThreadNotifications, type NotificationListed } from "./notifications.ts";
@@ -88,6 +89,7 @@ export interface ChannelRouteDeps {
   groupFor?(auth: RequestAuth, group: WireGroup): WireGroup;
   /** Whether this person may read the conversation; a room's threads all show where nobody's reading is narrowed. */
   threadShown?(auth: RequestAuth, threadId: string): boolean;
+  conversationFolderRefusal?(threadId: string): string | null;
   pageSize(raw: string | null): number | null | undefined;
   messagePage(threadId: string, limit: number | undefined): MessagePage;
   resolveReplyTarget(threadId: string, value: unknown): Message | undefined;
@@ -266,10 +268,22 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json(res, 400, { error: "body must be a JSON object" });
       }
-      const allowed = new Set(["title", "pinned", "turnTimeoutMinutes", "archivedAt", "closed"]);
+      const allowed = new Set(["title", "pinned", "turnTimeoutMinutes", "archivedAt", "closed", "cwd"]);
       if (Object.keys(body).some((key) => !allowed.has(key))) return json(res, 400, { error: "unsupported channel thread setting" });
       const existing = store.groupTaskByThread(group.id, m[2]);
       if (!existing) return json(res, 404, { error: "no such channel task" });
+      if (body.cwd !== undefined) {
+        if (!auth.scopes.includes("admin")) return json(res, 403, { error: "Changing a working folder requires the admin scope" });
+        const refusal = cloudThreadRefusal(auth, m[2]) ?? deps.conversationFolderRefusal?.(m[2]);
+        if (deps.threadShown?.(auth, m[2]) === false) return json(res, 404, { error: "no such channel task" });
+        if (refusal) return json(res, 403, { error: refusal });
+        if (Object.keys(body).length !== 1) return json(res, 400, { error: "Change the working folder separately from other conversation settings" });
+        if (groupThreadIsWorking(group.id, m[2])) return json(res, 409, { error: "Stop this conversation before changing its working folder" });
+        const checked = validateConversationCwd(body.cwd);
+        if (!checked.ok) return json(res, 400, { error: checked.error });
+        const task = store.patchGroupTask(group.id, m[2], { nextCwd: checked.cwd })!;
+        return json(res, 200, { task } satisfies RoomTaskUpdateResponse);
+      }
       const pinning = body.pinned !== undefined;
       const renaming = body.title !== undefined;
       const limiting = Object.prototype.hasOwnProperty.call(body, "turnTimeoutMinutes");

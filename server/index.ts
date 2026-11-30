@@ -1010,6 +1010,9 @@ function routineOpener(routineId: string): string {
 function keepsPrivateFolder(threadId: string, guestConfined = cloudGuestDriven(threadId) || botApiThread(threadId)): boolean {
   return guestConfined || cloudGuestOpened(threadId);
 }
+function conversationFolderRefusal(threadId: string): string | null {
+  return keepsPrivateFolder(threadId) ? "This conversation uses a private working folder" : null;
+}
 function cloudGuestOpened(threadId: string): boolean {
   return Boolean(CLOUD_HOME) && cloudThreadStarters(threadId).some((person) => person !== undefined && !cloudOwnerPerson(person));
 }
@@ -3474,6 +3477,7 @@ type GroupTurnOperation = {
   cancellation: AbortController;
   providerHandshakePending: boolean;
   queuedQueueIds?: string[];
+  newConversationTurn?: boolean;
   line?: RoomRoundLine;
   /** The person's room line this run answers (its member turns, mentions included, act for whoever wrote it), or the handed-on work it does. */
   requestMessageId?: string; handedFor?: HandedRun; /** Whether a person's own line started this run, or the work handed on to it traces to one (usage-caps.ts). */ personStarted?: boolean; /** A coordinated run that already started carries on: no usage cap refuses it. */ continuesRun?: boolean; /** Started by what a far member of the room wrote (server/bot-link/far-side.ts). */ farSide?: boolean;
@@ -7658,6 +7662,11 @@ async function beginTurn(
         if ((m.roomRequest.phase === "request" && m.roomRequest.id === opts.coordination.id) ||
           (m.roomRequest.phase === "result" && coordinationChildren?.has(m.roomRequest.id))) skipTranscript.add(m.id);
       }
+      if (!opts?.cardContinuation && !opts?.computerSelectionContinuation && !opts?.continuesRun &&
+          !opts?.coordination?.resumed && !opts?.automaticRecoveryAttempted && !linkLimited &&
+          !keepsPrivateFolder(threadId, guestConfined) && supportsWorkspaceFiles(instance.driverKind)) {
+        store.applyTaskCwd(bot.id, threadId);
+      }
       const { context, replayable, record, selection } = replayInputs(bot, threadId, activeMessages, skipTranscript);
       const contextOrder = context.map(m => m.id);
       const transcript = selection.transcript.map(({ role, text }) => ({ role, text }));
@@ -9963,7 +9972,10 @@ async function runClaimedGroupMemberTurn(
 
   const worksInWorkspace = supportsWorkspaceFiles(instance.driverKind);
   const workspace = worksInWorkspace ? ensureWorkspace(bot.id, appLanguage()) : undefined;
-  // The room's folder pins at its first dispatch, so a room that already worked somewhere never has its folder moved.
+  if (workspace && !group.dm && operation?.newConversationTurn && !cardContinuation &&
+      !operation.continuesRun && !roomLinkLimited && !keepsPrivateFolder(threadId, roomGuestConfined)) {
+    store.applyGroupTaskCwd(group.id, threadId);
+  }
   const cwd = workspace && (cloudGuestOpened(threadId) || roomLinkLimited)
     ? ensureTaskWorkspaceWithSkills(bot.id, threadId, skillsHost.turnImports(bot, threadId, instance))
     : groupTurnCwd(workspace, () => store.pinGroupCwd(readyGroup.id, threadId));
@@ -10715,6 +10727,7 @@ function startGroupTurn(
     threadId,
     goalCoordinator || autoRoute ? [] : responders.map((responder) => responder.id),
   );
+  operation.newConversationTurn = true;
   // Only a person's own chat line; cloudHomeLendingRefusal still proves it is the owner's.
   operation.personStarted = message.role === "user" && !message.via && (!options.trigger || options.trigger.kind === "user" || options.trigger.kind === "owner");
   if (!goalCoordinator && operation.personStarted) operation.requestMessageId = message.id;
@@ -10909,7 +10922,7 @@ function attachmentNameInThread(threadId: string, path: string): string | null {
   return null;
 }
 
-function messageFileRootsForThread(senderId: string, threadId: string): string[] {
+function messageFileRootsForThread(senderId: string, threadId: string, fileCwd?: string | null): string[] {
   const directBot = store.botByThread(threadId);
   const group = directBot ? undefined : store.groupByThread(threadId);
   let pinnedCwd: string | null | undefined;
@@ -10925,7 +10938,7 @@ function messageFileRootsForThread(senderId: string, threadId: string): string[]
   return messageFileRoots({
     senderWorkspace: workspaceDir(senderId),
     attachments: ATTACHMENTS_DIR,
-    pinnedCwd,
+    pinnedCwd: fileCwd === undefined ? pinnedCwd : fileCwd,
     configuredCwd,
   });
 }
@@ -12041,7 +12054,7 @@ ROUTES.push(createGroupRoutes({
   groupFor: personRooms.groupForAuth,
 }));
 ROUTES.push(createChannelRoutes({
-  store, threadRead: teamMessages.seen, runOwners, runActor, boardReply: teamBoard.reply, boardAddressed: teamBoard.addressed,
+  store, threadRead: teamMessages.seen, runOwners, runActor, conversationFolderRefusal, boardReply: teamBoard.reply, boardAddressed: teamBoard.addressed,
   personMarkRoom: personRooms.personMarkRoom,
   groupFor: personRooms.groupForAuth, threadShown: (auth: RequestAuth, threadId: string) => visibleTo(viewerFor(auth)).thread(threadId),
   cfg,
@@ -12102,7 +12115,7 @@ const taskRoutes = createTaskRoutes({
   cloudThreadRefusal,
   sharedWorkspaceFullAccessEnabled,
   supportsApprovalMode,
-  threadBusy, broadcast, notificationListed,
+  threadBusy, conversationFolderRefusal, broadcast, notificationListed,
   publicBot,
   wireBot,
   wireTask,

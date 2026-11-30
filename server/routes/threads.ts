@@ -64,7 +64,7 @@ export interface ThreadRouteDeps {
   publicGroupState(record: GroupRecord): WireGroup;
   wireBot(bot: BotRecord): WireBot;
   botComputerControlSnapshot(botId: string): ReturnType<ComputerControl["snapshot"]>;
-  messageFileRootsForThread(senderId: string, threadId: string): string[];
+  messageFileRootsForThread(senderId: string, threadId: string, fileCwd?: string | null): string[];
   viewerFor(auth: RequestAuth): Viewer;
   /** A room's unread mark as this person has read it (a Team Cloud); the room as it is anywhere else. */
   groupFor?(auth: RequestAuth, group: WireGroup): WireGroup;
@@ -270,7 +270,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         }
         const runThread = message.automation?.executionThreadId;
         const fromRun = runThread && store.botByThread(runThread)?.id === senderId ? messageFileRootsForThread(senderId, runThread) : [];
-        roots = [...new Set([...messageFileRootsForThread(senderId, threadId), ...fromRun])];
+        roots = [...new Set([...messageFileRootsForThread(senderId, threadId, message.fileCwd), ...fromRun])];
       }
 
       const folderEntry = mediaGrant

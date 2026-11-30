@@ -15,9 +15,16 @@ export function pageSize(raw: string | null): number | null | undefined {
   return Math.min(size, MESSAGE_PAGE_MAX);
 }
 
+function publicMessage(message: Message): Message {
+  if (message.fileCwd === undefined) return message;
+  const { fileCwd: _fileCwd, ...visible } = message;
+  return visible;
+}
+
 export function slimMessage(message: Message): Message | Record<string, unknown> {
-  if (message.kind !== "screen" || !message.png) return message;
-  const { png: _png, ...rest } = message;
+  const visible = publicMessage(message);
+  if (visible.kind !== "screen" || !visible.png) return visible;
+  const { png: _png, ...rest } = visible;
   return { ...rest, hasImage: true };
 }
 
@@ -37,7 +44,7 @@ export function pageMessage(message: Message): Message | Record<string, unknown>
 export function messagePages(store: Pick<Store, "messagesFor" | "messagesTail" | "messagesBefore" | "activeLeaf">) {
   function messagePage(threadId: string, limit: number | undefined) {
     if (limit === undefined) {
-      return { messages: store.messagesFor(threadId), activeLeafId: store.activeLeaf(threadId) };
+      return { messages: store.messagesFor(threadId).map(publicMessage), activeLeafId: store.activeLeaf(threadId) };
     }
     const tail = store.messagesTail(threadId, limit);
     return { ...tail, messages: tail.messages.map(pageMessage) };

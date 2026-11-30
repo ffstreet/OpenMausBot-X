@@ -19,7 +19,7 @@ import { approvalModeFor, modelSwitchNeedsAsk } from "../../../shared/approval-m
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
 
-export const CONVERSATION_ITEMS = ["find", "start-fresh", "set-main", "share-team", "share-person", "usage", "activity", "inspector"];
+export const CONVERSATION_ITEMS = ["find", "start-fresh", "conversation-folder", "set-main", "share-team", "share-person", "usage", "activity", "inspector"];
 
 /** A ⋯ menu item drawn as a panel row: the same label, icon, value and handler. */
 export function ItemRow({ item }: { item: SidebarMenuItem }) {
@@ -50,7 +50,7 @@ export function DetailsTab({ bot, derived, onOpen }: {
   derived: Derived;
   onOpen: (page: SimplePageId) => void;
 }) {
-  const { items } = useChatMoreItems(bot);
+  const { items, folderDialog } = useChatMoreItems(bot);
   // While a blank chat is open the chat shows it, not the conversation it covers: the Model and Reasoning rows show and
   // set the blank chat's choices, which the first send applies to the conversation it makes.
   const newChat = useStoreSelector((state) => state.newChat);
@@ -95,6 +95,7 @@ export function DetailsTab({ bot, derived, onOpen }: {
 
       <TryAsking bot={bot} />
 
+      {folderDialog}
       {conversationItems.length > 0 && (
         <section data-panel-card="conversation">
           <CardLabel>{t("botPanel.section.conversation")}</CardLabel>

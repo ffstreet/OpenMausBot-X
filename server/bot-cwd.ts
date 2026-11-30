@@ -1,10 +1,28 @@
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
 
+import { DATA_DIR } from "./config.ts";
 import { isOwnThreadFolder } from "../shared/thread-folder.ts";
 
 export type CwdValidation = { ok: true; cwd: string | null } | { ok: false; error: string };
+
+export function validateConversationCwd(input: unknown): { ok: true; cwd: string } | { ok: false; error: string } {
+  const checked = validateBotCwd(input);
+  if (!checked.ok) return checked;
+  if (!checked.cwd) return { ok: false, error: "Choose an existing working folder" };
+  try {
+    const cwd = realpathSync(checked.cwd);
+    accessSync(cwd, constants.R_OK | constants.X_OK);
+    const fromData = relative(realpathSync(DATA_DIR), cwd);
+    if (!fromData || (!isAbsolute(fromData) && !/^\.\.(?:[\\/]|$)/.test(fromData))) {
+      return { ok: false, error: "Choose a working folder outside OpenMausBot’s own data folder" };
+    }
+    return { ok: true, cwd };
+  } catch {
+    return { ok: false, error: "The working folder is not accessible" };
+  }
+}
 
 export function validateBotCwd(input: unknown): CwdValidation {
   if (input === null) return { ok: true, cwd: null };

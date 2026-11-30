@@ -1,5 +1,5 @@
 import { useMemo, useState, type JSX } from "react";
-import { Bug, Copy, Cpu, Download, Gauge, ListChecks, MessagesSquare, Monitor, MoreHorizontal, RotateCcw, Search, Share, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
+import { Bug, Copy, Cpu, Download, FolderOpen, Gauge, ListChecks, MessagesSquare, Monitor, MoreHorizontal, RotateCcw, Search, Share, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
 import { currentTaskBot, openBotThread, visibleMessages, type Bot } from "@/state/store";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -15,6 +15,7 @@ import { conversationTranscript } from "@/lib/conversation-transcript";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { localizedTaskTitle } from "@/lib/task-title";
+import { ConversationFolderDialog } from "./ConversationFolderDialog";
 import { useContextAction } from "./ContextWarning";
 import { ELEVATED_CONTROL, ELEVATED_HOVER, ELEVATED_OPEN } from "./elevated";
 import { ShortcutHint } from "./ShortcutHint";
@@ -32,13 +33,14 @@ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-se
 
 /** One item list for the chat's ⋯ menu wherever it sits; it lists the threads whenever the sidebar hides them. The
  * Simple bot panel draws the same items as rows, and its Share button holds Publish and the two that export. */
-export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: SidebarMenuItem[]; on: boolean } {
+export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: SidebarMenuItem[]; on: boolean; folderDialog: JSX.Element | null } {
   const bot = useMemo(() => currentTaskBot(profile), [profile]);
   const messages = useMemo(() => visibleMessages(bot), [bot]);
   const state = useStoreSelector((s) => ({ activityOpen: s.activityOpen, computerOpen: s.computerOpen, inspectorOpen: s.inspectorOpen, instances: s.instances }), sameFields), dispatch = useStoreDispatch();
   const advanced = useAdvancedMode();
   const showThreads = useShowThreads();
   const findOpen = useChatFindOpen(bot.threadId);
+  const [folderThread, setFolderThread] = useState<string>();
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed" | null>(null);
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const usage = usageSummary(bot, state.instances);
@@ -137,6 +139,14 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       trailing: <ShortcutHint id="start-fresh" />,
       onSelect: () => contextAction.run(`/api/bots/${profile.id}/start-fresh`, { threadId: bot.threadId }),
     },
+    ...(ownerOrAdmin === true && !remoteClient && openTask && !openTask.botApi && !openTask.outside ? [{
+      key: "conversation-folder",
+      label: t("task.folder.change"),
+      icon: <FolderOpen size={16} />,
+      disabled: bot.busy,
+      title: bot.busy ? t("contextWarning.busy") : openTask.nextCwd,
+      onSelect: () => setFolderThread(bot.threadId),
+    } satisfies SidebarMenuItem] : []),
     ...(canSetMain ? [{
       key: "set-main",
       label: t("sidebar.bot.simple.setMainThread"),
@@ -194,32 +204,40 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       onSelect: () => dispatch({ type: "toggleInspector" }),
     } satisfies SidebarMenuItem]),
   ];
-  return { items, on: findOpen || state.inspectorOpen || state.activityOpen };
+  const folderDialog = folderThread && openTask?.threadId === folderThread
+    ? <ConversationFolderDialog endpoint={`/api/bots/${profile.id}/tasks/${folderThread}`}
+        current={openTask.cwd === undefined ? profile.cwd : openTask.cwd} pending={openTask.nextCwd}
+        onClose={() => setFolderThread(undefined)} />
+    : null;
+  return { items, on: findOpen || state.inspectorOpen || state.activityOpen, folderDialog };
 }
 
 function RoundChatMoreMenu({ bot, phoneHeader }: { bot: Bot; phoneHeader: boolean }) {
-  const { items, on } = useChatMoreItems(bot, phoneHeader);
+  const { items, on, folderDialog } = useChatMoreItems(bot, phoneHeader);
   const advanced = useAdvancedMode();
   return (
-    <SidebarPopoverMenu
-      items={items}
-      ariaLabel={t("chat.more")}
-      triggerClassName="rounded-full"
-      triggerTitle={t("chat.more")}
-      renderTrigger={({ open }) => (
-        <span
-          data-testid="chat-more"
-          className={cn(
-            "flex size-9 items-center justify-center rounded-full",
-            advanced ? "bg-raised/50 transition-colors hover:bg-raised" : cn(ELEVATED_CONTROL, ELEVATED_HOVER, open && ELEVATED_OPEN),
-            "max-md:size-9 max-md:border max-md:border-hairline max-md:bg-card",
-            open || on ? "text-accent" : "text-ink",
-          )}
-        >
-          <MoreHorizontal size={16} />
-        </span>
-      )}
-    />
+    <>
+      <SidebarPopoverMenu
+        items={items}
+        ariaLabel={t("chat.more")}
+        triggerClassName="rounded-full"
+        triggerTitle={t("chat.more")}
+        renderTrigger={({ open }) => (
+          <span
+            data-testid="chat-more"
+            className={cn(
+              "flex size-9 items-center justify-center rounded-full",
+              advanced ? "bg-raised/50 transition-colors hover:bg-raised" : cn(ELEVATED_CONTROL, ELEVATED_HOVER, open && ELEVATED_OPEN),
+              "max-md:size-9 max-md:border max-md:border-hairline max-md:bg-card",
+              open || on ? "text-accent" : "text-ink",
+            )}
+          >
+            <MoreHorizontal size={16} />
+          </span>
+        )}
+      />
+      {folderDialog}
+    </>
   );
 }
 
@@ -278,25 +296,28 @@ function ShareMenu({ bot, className }: { bot: Bot; className: string }) {
 
 /** The same menu as the chat header's plain ⋯ in Advanced mode, opening on hover below the header. */
 export function ChatHeaderMenu({ bot }: { bot: Bot }): JSX.Element {
-  const { items, on } = useChatMoreItems(bot);
+  const { items, on, folderDialog } = useChatMoreItems(bot);
   return (
-    <SidebarPopoverMenu
-      items={items}
-      ariaLabel={t("chat.more")}
-      openOnHover
-      placement="below"
-      renderTrigger={({ open }) => (
-        <span
-          data-testid="chat-more"
-          className={cn(
-            "flex size-9 items-center justify-center rounded-full transition-colors hover:bg-ink/[0.06]",
-            open || on ? "text-accent" : "text-ink-secondary hover:text-ink",
-          )}
-          title={t("chat.more")}
-        >
-          <MoreHorizontal size={16} />
-        </span>
-      )}
-    />
+    <>
+      <SidebarPopoverMenu
+        items={items}
+        ariaLabel={t("chat.more")}
+        openOnHover
+        placement="below"
+        renderTrigger={({ open }) => (
+          <span
+            data-testid="chat-more"
+            className={cn(
+              "flex size-9 items-center justify-center rounded-full transition-colors hover:bg-ink/[0.06]",
+              open || on ? "text-accent" : "text-ink-secondary hover:text-ink",
+            )}
+            title={t("chat.more")}
+          >
+            <MoreHorizontal size={16} />
+          </span>
+        )}
+      />
+      {folderDialog}
+    </>
   );
 }

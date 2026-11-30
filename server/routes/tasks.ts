@@ -1,7 +1,7 @@
 import { approvalModeFor, approvalModeWidens, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { threadLinkUrl } from "../../shared/thread-link.ts";
 import type { TaskResponse, WireBot, WireTask } from "../../shared/wire.ts";
-import { validateBotCwd } from "../bot-cwd.ts";
+import { validateBotCwd, validateConversationCwd } from "../bot-cwd.ts";
 import type { ModelSelection, ProviderInstance } from "../contracts.ts";
 import type { Coordinator } from "../coordinator.ts";
 import type { Handoffs } from "../delta-context.ts";
@@ -52,6 +52,7 @@ export interface TaskRouteDeps {
   sharedWorkspaceFullAccessEnabled(): boolean;
   supportsApprovalMode(selection: ModelSelection, mode: ApprovalMode): boolean;
   threadBusy(botId: string, threadId: string): boolean;
+  conversationFolderRefusal?(threadId: string): string | null;
   broadcast(payload: Record<string, unknown>): void;
   notificationListed: NotificationListed;
   publicBot(bot: BotRecord): WireBot;
@@ -269,10 +270,22 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be a JSON object" });
       const current = store.projectBotForTask(m[1], m[2]);
       if (!current) return json(res, 404, { error: "no such task" });
-      const allowed = new Set(["title", "projectId", "modelSelection", "updateBotDefault", "resetApprovalToAsk", "approvalMode", "autoApprove", "requireAvailableModel", "pinnedMessageId", "acknowledgeLocalAuto", "archivedAt", "pinned", "snoozedUntil", "surface", "remoteDesktopId", "refreshPermissions", "link"]);
+      const allowed = new Set(["title", "projectId", "modelSelection", "updateBotDefault", "resetApprovalToAsk", "approvalMode", "autoApprove", "requireAvailableModel", "pinnedMessageId", "acknowledgeLocalAuto", "archivedAt", "pinned", "snoozedUntil", "surface", "remoteDesktopId", "refreshPermissions", "link", "cwd"]);
       if (Object.keys(body).some((key) => !allowed.has(key))) return json(res, 400, { error: "unsupported thread setting" });
       const notYours = cloudThreadRefusal(auth, m[2]);
       if (notYours) return json(res, 403, { error: notYours });
+      if (body.cwd !== undefined) {
+        if (!auth.scopes.includes("admin")) return json(res, 403, { error: "Changing a working folder requires the admin scope" });
+        const refusal = deps.conversationFolderRefusal?.(m[2]);
+        if (refusal) return json(res, 403, { error: refusal });
+        if (Object.keys(body).length !== 1) return json(res, 400, { error: "Change the working folder separately from other conversation settings" });
+        if (threadBusy(m[1], m[2])) return json(res, 409, { error: "Stop this conversation before changing its working folder" });
+        const checked = validateConversationCwd(body.cwd);
+        if (!checked.ok) return json(res, 400, { error: checked.error });
+        const task = store.patchTask(m[1], m[2], { nextCwd: checked.cwd })!;
+        const bot = store.bot(m[1])!;
+        return json(res, 200, { task: wireTask(task, bot.modelSelection), bot: publicBot(bot) } satisfies TaskResponse);
+      }
       // On a Cloud home only the owner decides whether a bot may act without asking, even in someone else's conversation.
       if (CLOUD_HOME && !cloudOwnerSession(auth) &&
         (body.approvalMode !== undefined || body.autoApprove !== undefined || body.acknowledgeLocalAuto !== undefined || body.updateBotDefault === true || body.refreshPermissions === true)) {

@@ -200,6 +200,7 @@ export interface GroupTask {
   title: string;
   createdAt: number;
   pinnedCwd?: string | null;
+  nextCwd?: string;
   pinnedMessageId?: string;
   pinned?: boolean;
   updatedAt?: number;
@@ -217,7 +218,7 @@ export interface ModelSelection {
   variant?: string;
 }
 
-export interface Task extends Pick<WireTask, "remoteDesktopId" | "heldUnread" | "private" | "shared" | "sharedWith" | "setupRequest" | "inbox" | "openAsks" | "askedBy" | "handoff"> {
+export interface Task extends Pick<WireTask, "remoteDesktopId" | "heldUnread" | "botApi" | "outside" | "nextCwd" | "private" | "shared" | "sharedWith" | "setupRequest" | "inbox" | "openAsks" | "askedBy" | "handoff"> {
   waitingForTeammates?: boolean; sharedChat?: true;
   threadId: string;
   origin?: import("../../shared/wire").ForkOrigin;

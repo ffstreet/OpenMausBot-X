@@ -4,6 +4,8 @@ import { api, type Group } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { shortPath } from "@/lib/short-path";
+import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { ConversationFolderDialog } from "./ConversationFolderDialog";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 
 /**
@@ -13,6 +15,9 @@ import { useDesktopCapabilities } from "./DesktopCapabilities";
 export function RoomWorkingFolder({ group, heading = true }: { group: Group; heading?: boolean }) {
   const { capabilities } = useDesktopCapabilities();
   const home = capabilities.host.homeDir;
+  const owner = useOwnerOrAdmin();
+  const [editingThread, setEditingThread] = useState<string>();
+  const task = group.tasks?.find((item) => item.threadId === group.threadId);
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -48,9 +53,6 @@ export function RoomWorkingFolder({ group, heading = true }: { group: Group; hea
         <div className={cn(heading && "mt-3")}>
           <div className="truncate rounded-lg border border-hairline/40 bg-inset px-3 py-2 font-mono text-[13px] text-ink" title={shownCwd}>
             {shownCwd ? shortPath(shownCwd, home) : <span className="text-ink-secondary">{t("room.folder.own")}</span>}
-          </div>
-          <div className="mt-2 text-[12px] text-ink-secondary">
-            {t("room.folder.locked")}
           </div>
         </div>
       ) : canPick ? (
@@ -88,6 +90,20 @@ export function RoomWorkingFolder({ group, heading = true }: { group: Group; hea
         </form>
       )}
       {error && <div className="mt-2 text-[12px] text-danger">{error}</div>}
+      {owner === true && !window.ogb?.remoteClient?.active && task && (
+        <div className="mt-3">
+          <button type="button" disabled={task.working} title={task.working ? t("contextWarning.busy") : undefined}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-raised px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-45"
+            onClick={() => setEditingThread(task.threadId)}>
+            <FolderOpen size={14} />{t("task.folder.change")}
+          </button>
+          {task.nextCwd && <p className="mt-2 break-all text-[13px] text-ink-secondary">{t("task.folder.pending", { folder: task.nextCwd })}</p>}
+          {editingThread === task.threadId && (
+            <ConversationFolderDialog endpoint={`/api/groups/${group.id}/tasks/${task.threadId}`}
+              current={shownCwd} pending={task.nextCwd} onClose={() => setEditingThread(undefined)} />
+          )}
+        </div>
+      )}
     </div>
   );
 }
