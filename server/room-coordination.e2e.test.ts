@@ -9,6 +9,7 @@ import { PEER_ACCESS_HELP } from "./peer-roster.ts";
 import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 async function withRooms(test: (f: any) => Promise<void>) {
   const session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true });
@@ -265,7 +266,7 @@ it("keeps a busy recipient queued and rejects a recipient whose audience changed
   expect(await f.messages(f.destination.activeTaskId)).toEqual([]);
   writeFileSync(gateFile, "release");
   await f.cli("wait", "--bot", f.target.id, "--timeout", "15");
-}), 45_000);
+}), hostTimeout(45_000));
 
 it("stops awaiting on Stop in the source room, and stop means stop: the running downstream turn ends too, and nothing resumes the room", () => withRooms(async f => {
   f.plan[f.target.id].delayMs = 10_000;
@@ -304,7 +305,7 @@ it("pins a busy destination's task even when its active task changes", () => wit
   expect(current.threadId).not.toBe(f.destination.activeTaskId);
   expect(await f.messages(current.threadId)).toEqual([]);
   expect(created.success).toBe(true);
-}), 45_000);
+}), hostTimeout(45_000));
 it("consults multiple existing members and returns once, with no discussion prerequisite or new room settings", () => withRooms(async f => {
   await jobsTakeTurns(f);
   const reviewer = (await f.cli("new-bot", "--name", "Reviewer", "--section", "A")).bot;
@@ -364,7 +365,7 @@ it("waits for busy peers and then completes without the user relaying messages",
   expect((await f.wait()).status).toBe("settled");
   expect(f.nodes().every((n: any) => n.status === "completed")).toBe(true);
   expect((await f.messages(f.source.activeTaskId)).some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
-}), 45_000);
+}), hostTimeout(45_000));
 
 it.each([
   ["a name nobody has in a bot_ids slot", false],
