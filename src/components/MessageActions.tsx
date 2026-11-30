@@ -65,7 +65,7 @@ export function MessageActions({
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [pointAt, setPointAt] = useState<{ x: number; y: number; clientX: number; clientY: number } | null>(null);
+  const [pointAt, setPointAt] = useState<{ x: number; y: number } | null>(null);
   const offered = pointAt ? [...contextItems, ...items] : items;
   // use() may run conditionally: a closed menu has no reason to follow the turn.
   const busy = menuOpen && offered.some((item) => item.idleOnly || item.disabledWhileBusy) ? use(ChatBusyContext) : false;
@@ -142,7 +142,7 @@ export function MessageActions({
       const box = rootRef.current?.getBoundingClientRect();
       if (!box) return;
       event.preventDefault();
-      setPointAt({ x: event.clientX - box.left, y: event.clientY - box.top, clientX: event.clientX, clientY: event.clientY });
+      setPointAt({ x: event.clientX - box.left, y: event.clientY - box.top });
       setMenuOpen(true);
     };
     row.addEventListener("pointerenter", enter);
@@ -182,26 +182,51 @@ export function MessageActions({
 
   useLayoutEffect(() => {
     if (!menuOpen) return;
-    const menuBox = menuRef.current?.getBoundingClientRect();
-    if (pointAt && menuBox) {
-      setMenuAbove(pointAt.clientY + menuBox.height > window.innerHeight - 8 && pointAt.clientY - menuBox.height > 8);
-      setMenuFlipped(pointAt.clientX + menuBox.width > window.innerWidth - 8 && pointAt.clientX - menuBox.width >= 8);
-      menuRef.current?.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled)")?.focus();
-      return;
-    }
-    const more = moreRef.current?.getBoundingClientRect();
-    if (menuBox && more) setMenuAbove(more.bottom + 4 + menuBox.height > window.innerHeight - 8 && more.top - 4 - menuBox.height > 8);
-    const rowBox = rootRef.current?.getBoundingClientRect();
-    if (menuBox && rowBox) {
-      const rtl = getComputedStyle(rootRef.current!).direction === "rtl";
+    const root = rootRef.current;
+    const menuElement = menuRef.current;
+    if (!root || !menuElement) return;
+    const composer = root.closest('[data-look="chat"]')?.querySelector('[data-look="composer"]');
+    const positionMenu = () => {
+      const menuBox = menuElement.getBoundingClientRect();
+      const rowBox = root.getBoundingClientRect();
+      const composerBox = composer?.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const viewportTop = viewport?.offsetTop ?? 0;
+      const viewportBottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+      const bottom = composerBox?.height ? Math.min(viewportBottom, composerBox.top) : viewportBottom;
+      if (pointAt) {
+        const y = rowBox.top + pointAt.y;
+        const x = rowBox.left + pointAt.x;
+        setMenuAbove(y + menuBox.height > bottom - 8 && y - menuBox.height >= viewportTop + 8);
+        setMenuFlipped(x + menuBox.width > window.innerWidth - 8 && x - menuBox.width >= 8);
+        return;
+      }
+      const more = moreRef.current?.getBoundingClientRect();
+      if (more) setMenuAbove(more.bottom + 4 + menuBox.height > bottom - 8 && more.top - 4 - menuBox.height >= viewportTop + 8);
+      const rtl = getComputedStyle(root).direction === "rtl";
       const fitsRight = rowBox.left + menuBox.width <= window.innerWidth - 8;
       const fitsLeft = rowBox.right - menuBox.width >= 8;
       const fitsStart = rtl ? fitsLeft : fitsRight;
       const fitsEnd = rtl ? fitsRight : fitsLeft;
       setMenuFlipped(mirrored ? !fitsEnd && fitsStart : !fitsStart && fitsEnd);
-    }
-    menuRef.current?.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled)")?.focus();
-  }, [menuOpen, pointAt]);
+    };
+    positionMenu();
+    menuElement.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled)")?.focus({ preventScroll: true });
+    const observer = new ResizeObserver(positionMenu);
+    observer.observe(menuElement);
+    if (composer) observer.observe(composer);
+    window.addEventListener("resize", positionMenu);
+    window.addEventListener("scroll", positionMenu, true);
+    window.visualViewport?.addEventListener("resize", positionMenu);
+    window.visualViewport?.addEventListener("scroll", positionMenu);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", positionMenu);
+      window.removeEventListener("scroll", positionMenu, true);
+      window.visualViewport?.removeEventListener("resize", positionMenu);
+      window.visualViewport?.removeEventListener("scroll", positionMenu);
+    };
+  }, [menuOpen, mirrored, pointAt]);
 
   const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
     const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)") ?? [])];

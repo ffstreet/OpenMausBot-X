@@ -54,6 +54,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -114,6 +115,29 @@ describe("message actions row", () => {
     await act(async () => items()[0]!.click());
     expect(picked).toEqual(["pin"]);
     expect(items()).toHaveLength(0);
+  });
+
+  it("opens above the last message when the composer covers the space below", async () => {
+    host.dataset.look = "chat";
+    await render();
+    const composer = document.createElement("div");
+    composer.dataset.look = "composer";
+    host.append(composer);
+    let composerTop = 260;
+    vi.spyOn(composer, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, composerTop, 400, 60));
+    vi.spyOn(more(), "getBoundingClientRect").mockReturnValue(new DOMRect(100, 180, 28, 28));
+    const bounds = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "menu" ? new DOMRect(0, 0, 200, 85) : bounds.call(this);
+    });
+
+    await act(async () => more().click());
+    const menu = host.querySelector("[role=menu]")!;
+    expect(menu.classList.contains("bottom-full")).toBe(true);
+
+    composerTop = 400;
+    await act(async () => window.dispatchEvent(new Event("resize")));
+    expect(menu.classList.contains("top-full")).toBe(true);
   });
 
   it("closes the menu on Escape", async () => {

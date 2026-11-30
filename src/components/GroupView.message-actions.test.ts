@@ -128,6 +128,20 @@ describe("room message actions", () => {
     expect(items).not.toContain("Read this aloud");
   });
 
+  it("opens the editor for the latest user message after a room reply", () => {
+    markup([text("first", "user", "Earlier question"), text("latest", "user", "Latest question"), text("reply", "bot", "An answer")]);
+    const openMenu = (id: string) => {
+      const trigger = host.querySelector<HTMLButtonElement>(`[data-mid="${id}"] button[aria-haspopup="menu"]`)!;
+      flushSync(() => trigger.click());
+      return [...host.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((item) => item.textContent === "Edit message");
+    };
+    expect(openMenu("first")).toBeUndefined();
+    const edit = openMenu("latest");
+    expect(edit).toBeDefined();
+    flushSync(() => edit!.click());
+    expect(host.querySelector<HTMLTextAreaElement>('[data-mid="latest"] textarea')?.value).toBe("Latest question");
+  });
+
   it("copies a person's message and folds a long one", () => {
     const html = markup([text("u", "user", "word ".repeat(200))]);
     expect(html).toContain("Copy message");

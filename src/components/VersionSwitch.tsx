@@ -5,8 +5,9 @@ import { t } from "@/lib/i18n";
 import type { Message } from "@/state/store";
 
 /** The arrows between versions of a message; it alone reads whether the turn runs, so a bubble does not redraw when that changes. */
-export function VersionSwitch({ versions, index, onSwitch }: { versions: readonly Message[]; index: number; onSwitch: (version: Message) => void }) {
-  const busy = use(ChatBusyContext);
+export function VersionSwitch({ versions, index, onSwitch, disabled = false }: { versions: readonly Message[]; index: number; onSwitch: (version: Message) => void; disabled?: boolean }) {
+  const chatBusy = use(ChatBusyContext);
+  const busy = chatBusy || disabled;
   const go = (version: Message | undefined) => { if (version && !busy) onSwitch(version); };
   return (
     <div className="mt-1 flex items-center gap-0.5 pr-1 text-[12px] text-ink-secondary">

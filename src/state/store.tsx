@@ -188,6 +188,7 @@ export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chie
   holds?: Record<string, import("../../shared/wire").RoomHold>;
   heldMessages?: Record<string, import("../../shared/wire").RoomHeldMessage[]>;
   tasks?: GroupTask[];
+  activeLeafId?: string | null;
   messages: Message[];
   hasMore?: boolean;
 }
@@ -1165,6 +1166,8 @@ function reduceApp(state: AppState, action: Action): AppState {
             g.id === group.id
               ? {
                   ...g,
+                  activeLeafId: g.activeLeafId !== undefined && (action.message.parentId ?? null) === g.activeLeafId
+                    ? action.message.id : g.activeLeafId,
                   messages: optimisticIndex >= 0
                     ? g.messages.map((message, index) =>
                         index === optimisticIndex ? action.message : message
@@ -1537,7 +1540,12 @@ function reduceApp(state: AppState, action: Action): AppState {
     }
     case "threadActive": {
       const bot = state.bots.find((b) => b.threadId === action.threadId);
-      if (!bot) return state;
+      if (!bot) {
+        const group = state.groups.find((g) => g.threadId === action.threadId);
+        if (!group) return state;
+        const next = bumpTranscriptGeneration(state, action.threadId);
+        return { ...next, groups: next.groups.map((g) => g.id === group.id ? { ...g, activeLeafId: action.activeLeafId } : g) };
+      }
       return updateBot(bumpTranscriptGeneration(state, action.threadId), bot.id, (b) => ({
         ...b,
         activeLeafId: action.activeLeafId,
@@ -1747,7 +1755,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         action.text,
         action.sendId,
         action.replyToId,
-        null,
+        group.activeLeafId,
         action.mode ?? "chat",
       );
       message.optimisticThreadOrderAt = group.tasks?.find((task) => task.threadId === threadId)?.lastThreadOrderAt;

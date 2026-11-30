@@ -16,6 +16,8 @@ import { useStoreRef } from "@/state/store-ref";
 import { isLiveReply, streamedReply, useLiveRow } from "@/state/live-reply";
 import { useTeammates } from "@/state/team-people";
 import { stripLeakedSystemHarnessMessages } from "../../shared/system-message-guard.ts";
+import { BubbleEditor } from "./BubbleEditor";
+import { VersionSwitch } from "./VersionSwitch";
 import { ThreadRefText } from "./ThreadRefs";
 import { BugReportNote } from "./BugReportNote";
 import { ChatMarkdown } from "./ChatMarkdown";
@@ -51,6 +53,9 @@ interface RoomTextMessageProps {
   emerging: boolean;
   eager: boolean;
   onReply: (message: Message) => void;
+  onEdit?: (message: Message, text: string) => Promise<void>;
+  versions?: readonly Message[];
+  onSwitchVersion?: (message: Message) => Promise<void>;
   canReact: boolean;
   phone: boolean;
   /** Drawn again in a new language. */
@@ -80,6 +85,9 @@ export const RoomTextMessage = memo(function RoomTextMessage({
   emerging,
   eager,
   onReply,
+  onEdit,
+  versions,
+  onSwitchVersion,
   canReact,
   phone,
   localVoice,
@@ -102,6 +110,21 @@ export const RoomTextMessage = memo(function RoomTextMessage({
   const display = attachments?.display ?? rawText;
   const [expanded, setExpanded] = useState(false);
   const [viewRaw, setViewRaw] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const edit = onEdit && !cited?.citations.length && !attachments?.images.length && !attachments?.files.length ? onEdit : undefined;
+  const submitEdit = async (text: string) => {
+    if (!edit || saving) return;
+    setSaving(true);
+    try {
+      await edit(m, text);
+      setEditing(false);
+    } catch (error) {
+      dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setSaving(false);
+    }
+  };
   const speech = useSpeech();
   const speaking = speech.messageId === m.id && speech.status !== "idle";
   const focusedSearch = focusNonce !== null;
@@ -137,12 +160,19 @@ export const RoomTextMessage = memo(function RoomTextMessage({
       {botText && (speaking || speakReady(tts, speakerBot?.voice, localVoice)) && <SpeakButton text={botText} botId={speakerBot?.id} messageId={m.id} voiceId={speakerBot?.voice} tts={tts} localVoice={localVoice} className={cn(messageActionClass, speaking && "text-accent")} />}
     </MessageActions>
   );
+  if (editing && edit) {
+    return (
+      <div className="flex w-full justify-end">
+        <BubbleEditor initial={rawText} onCancel={() => setEditing(false)} onSubmit={submitEdit} />
+      </div>
+    );
+  }
   return (
     <div {...{ [MESSAGE_ROW]: "" }} data-look={user ? "message-user" : "message-bot"} className={cn("group flex w-full flex-col", user ? "items-end" : "items-start")}>
       {speaker && <div className="mb-0.5 px-1 text-right text-[13px] [overflow-wrap:anywhere] font-semibold text-ink-secondary">{speaker}</div>}
       <div className={cn("flex w-full items-end gap-1.5", user ? "justify-end" : "justify-start")}>
         {user && (
-          <MessageActions side="user" menu={[...userMessageMenu({ messageId: m.id, pin }), ...forkAction]} contextItems={replyAndCopy(() => onReply(m), display)}>
+          <MessageActions side="user" menu={[...userMessageMenu({ messageId: m.id, pin, onEdit: edit ? () => setEditing(true) : undefined }), ...forkAction]} contextItems={replyAndCopy(() => onReply(m), display)}>
             <ReplyAction onReply={() => onReply(m)} />
             {Boolean(display.trim()) && <CopyButton text={display} className={messageActionClass} />}
           </MessageActions>
@@ -237,6 +267,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
           {formatTime(m.at)}
         </span>
       </div>
+      {user && versions && <VersionSwitch versions={versions} index={versions.findIndex((version) => version.id === m.id)} disabled={working} onSwitch={(version) => void onSwitchVersion?.(version)} />}
       <ReactionChips threadId={threadId} message={m} bots={members} align={user ? "end" : "start"} canReact={canReact} />
       <ForkLinks kind="group" ownerId={groupId} threadId={threadId} messageId={m.id} phone={phone} />
       {!user && m.routedBy && <RoutedByLine routedBy={m.routedBy} />}

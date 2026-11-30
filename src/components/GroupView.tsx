@@ -3,7 +3,9 @@ import { activeLocale, t } from "@/lib/i18n";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { Square } from "lucide-react";
 import {
+  api,
   useStore,
+  visibleMessages,
   formatTime,
   openRoomThread,
   openThread,
@@ -71,7 +73,11 @@ import { latestFailure, latestReply, type TranscriptSnapshot } from "@/lib/trans
 import { pendingApprovals } from "./PendingApproval";
 import { DataResultChip } from "./DataResultChip"; import { PublishedPageCard } from "./PublishedPageCard"; import { TemplateChatCard } from "./TemplateCard"; import { RoomRichRow } from "./RichMessageRow";
 import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
-import { dayLabel, localDay } from "@/lib/transcript-derivations";
+import { editableRoomMessage } from "../../shared/room-message-edit";
+import { useReactor } from "@/lib/cloud-guest";
+import { sendArrived, sendReconciled } from "@/state/optimistic-send";
+import { randomUuid } from "@/lib/random-uuid";
+import { dayLabel, localDay, transcriptLookups } from "@/lib/transcript-derivations";
 import { roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
 import { RoomQueueList } from "./RoomQueueList";
 import { JumpToLatestButton } from "./JumpToLatestButton";
@@ -126,6 +132,7 @@ export const Transcript = memo(function Transcript({
   emergingId,
   unreadDividerId = null,
   unreadDividerFading = false,
+  allMessages = transcript,
   onReply,
 }: {
   group: Group;
@@ -137,12 +144,14 @@ export const Transcript = memo(function Transcript({
   emergingId?: string | null;
   unreadDividerId?: string | null;
   unreadDividerFading?: boolean;
+  allMessages?: Message[];
   onReply: (message: Message) => void;
 }) {
   const dispatch = useStoreDispatch(), store = useStoreRef(), config = useStoreSelector((s) => s.config), focus = useStoreSelector((s) => s.focusMessage);
   const phone = useMediaQuery(PHONE_LAYOUT);
   const showThreads = useShowThreads();
   const showToolCalls = showToolCallsEnabled(config);
+  const reactor = useReactor();
   const canReact = useCanReact(group.threadId); const teammatePeers = useTeammates().peers;
   const memberOf = (id?: string) => members.find((b) => b.id === id), speakingNow = roomThreadSpeakerId(group, group.threadId);
   const messages = useLiveTranscriptLayout(group.threadId, saved, transcript, useMemo(() => roomLiveSpeaker(members, speakingNow), [members, speakingNow]));
@@ -180,12 +189,48 @@ export const Transcript = memo(function Transcript({
     });
   }, [dispatch, group.id, group.threadId, retryRequest, roomBusy]);
   const focusedId = focus && !focus.consumed && focus.threadId === group.threadId ? focus.messageId : null;
-  const byId = useMemo(() => new Map(transcript.map((message) => [message.id, message])), [transcript]);
-  const textRow = (message: Message, emerging: boolean, eager: boolean) => (
-    <RoomTextMessage groupId={group.id} threadId={group.threadId} dm={Boolean(group.dm)} pinned={group.pinnedMessageId === message.id} working={roomBusy}
-      message={message} members={members} replyTarget={message.replyToId ? byId.get(message.replyToId) : undefined}
-      emerging={emerging} eager={eager} onReply={onReply} canReact={canReact} phone={phone} locale={locale} localVoice={localVoice} />
-  );
+  const lookups = useMemo(() => transcriptLookups(allMessages, transcript), [allMessages, transcript]);
+  const latestUser = transcript.findLast((message) => message.role === "user");
+  const editId = !group.dm && canReact && !roomBusy && latestUser && editableRoomMessage(latestUser) &&
+    (reactor === "user" || latestUser.sender?.id === reactor) ? latestUser.id : undefined;
+  const submitEdit = useCallback(async (message: Message, text: string) => {
+    const sendId = randomUuid();
+    const threadId = group.threadId;
+    const result = await sendReconciled(() => api<{ message: Message }>(`/api/groups/${group.id}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ threadId, editedMessageId: message.id, text, sendId }),
+    }), () => {
+      const snapshot = store.state();
+      const panel = snapshot.forkPanel;
+      const held = panel?.threadId === threadId ? panel.messages : snapshot.groups.find((room) => room.threadId === threadId)?.messages;
+      return sendArrived(held, sendId);
+    });
+    if ("body" in result) {
+      dispatch({ type: "messageAdded", threadId, message: result.body.message });
+      dispatch({ type: "forkPanelMessage", threadId, message: result.body.message });
+    }
+  }, [dispatch, group.id, group.threadId, store]);
+  const switchVersion = useCallback(async (message: Message) => {
+    if (roomBusy) return;
+    const threadId = group.threadId;
+    try {
+      const { activeLeafId } = await api<{ activeLeafId: string }>(`/api/groups/${group.id}/tasks/${threadId}/active-branch`, {
+        method: "POST", body: JSON.stringify({ messageId: message.id }),
+      });
+      dispatch({ type: "threadActive", threadId, activeLeafId });
+      dispatch({ type: "forkPanelActive", threadId, activeLeafId });
+    } catch (error) {
+      dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
+    }
+  }, [dispatch, group.id, group.threadId, roomBusy]);
+  const textRow = (message: Message, emerging: boolean, eager: boolean) => {
+    const versions = !group.dm && message.parentId !== undefined ? lookups.editVersions(message) : undefined;
+    return <RoomTextMessage groupId={group.id} threadId={group.threadId} dm={Boolean(group.dm)} pinned={group.pinnedMessageId === message.id} working={roomBusy}
+      message={message} members={members} replyTarget={lookups.replyTarget(message)}
+      onEdit={message.id === editId ? submitEdit : undefined}
+      versions={versions} onSwitchVersion={versions ? switchVersion : undefined}
+      emerging={emerging} eager={eager} onReply={onReply} canReact={canReact} phone={phone} locale={locale} localVoice={localVoice} />;
+  };
   const unreadIds = useMemo(() => unreadMessageIds(messages, unreadDividerId), [messages, unreadDividerId]);
   let dividerPlaced = false;
   const dividerAbove = (rows: readonly Message[]) => {
@@ -322,15 +367,29 @@ export const Transcript = memo(function Transcript({
   );
 });
 
+const NO_ROOM_MESSAGES: Message[] = [];
+
 export function GroupView({ group, inForkPanel = false, bare = false }: { group: Group; inForkPanel?: boolean; /** Beside the room's feed: no header or bulletin of its own. */ bare?: boolean }) {
   const { state, dispatch } = useStore();
   const remoteClient = window.ogb?.remoteClient?.active === true;
+  const branchMissing = Boolean(group.activeLeafId && group.hasMore && !group.messages.some((line) => line.id === group.activeLeafId));
+  const oldestHeld = group.messages[0]?.id;
+  const messages = useMemo(() => {
+    if (branchMissing) return NO_ROOM_MESSAGES;
+    const active = visibleMessages(group);
+    if (active === group.messages) return active;
+    const pending = group.messages.filter((line) => line.id.startsWith("optimistic-"));
+    return pending.length ? [...active, ...pending] : active;
+  }, [branchMissing, group.activeLeafId, group.messages]);
+  useEffect(() => {
+    if (branchMissing && oldestHeld) dispatch({ type: "loadOlderMessages", threadId: group.threadId });
+  }, [branchMissing, oldestHeld, dispatch, group.threadId]);
   const composerDockRef = useRef<HTMLDivElement>(null);
   const composerDock = useComposerDockPad(composerDockRef);
-  const pinnedSignIns = useMemo(() => group.messages.flatMap((m) => {
+  const pinnedSignIns = useMemo(() => messages.flatMap((m) => {
     const from = m.from;
     return isPinnedSignIn(m) && from?.botId ? [{ message: m, botId: from.botId, botName: from.name, color: from.color, threadId: group.threadId }] : [];
-  }), [group.messages, group.threadId]);
+  }), [messages, group.threadId]);
   const pinnedSignInIds = useMemo(() => new Set(pinnedSignIns.map((card) => card.message.id)), [pinnedSignIns]);
   const [folderOpen, setFolderOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
@@ -338,7 +397,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
   const { replyTo, selectReply, clearReply, consumeReply, restoreReply } = useReplyDraft(
     group.threadId,
     `group:${group.id}:${group.threadId}`,
-    group.messages,
+    messages,
   );
   const membersTriggerRef = useRef<HTMLButtonElement>(null);
   const closeMembers = useCallback(() => setMembersOpen(false), []);
@@ -357,14 +416,14 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
   const advancedMode = useAdvancedMode();
   const simpleHeader = simpleRoomHeader({ advanced: advancedMode, remoteClient, group });
 
-  const lastGroupMessage = group.messages.at(-1);
+  const lastGroupMessage = messages.at(-1);
   const toolInFlight = lastGroupMessage?.kind === "activity" && lastGroupMessage.tool?.ok === undefined;
   const live = useTurnLive(group.threadId), activity = turnNowPhrases(live.status, lastGroupMessage);
   const awaited = members.find(
     (b) => b.id === awaitedMemberId(threadWorking, group.busyBotId, lastGroupMessage),
   );
   const waiting =
-    Boolean(speaker && showWorkingDots(true, group.messages.at(-1), speaker.id, live.ended)) || awaited !== undefined;
+    Boolean(speaker && showWorkingDots(true, messages.at(-1), speaker.id, live.ended)) || awaited !== undefined;
   const wasWaiting = useRef(false);
   const [popping, setPopping] = useState<{ id: string; botId?: string } | null>(null);
   const poppingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -400,16 +459,16 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
   ]);
   const presenceVisible = waiting || popping !== null;
   const announcement = useMemo((): TranscriptSnapshot => {
-    const approval = pendingApprovals(group.messages)[0];
+    const approval = pendingApprovals(messages)[0];
     return {
       busy: threadWorking,
-      reply: latestReply(group.messages, (m) => m.from?.name ?? group.name),
-      failure: latestFailure(group.messages, (m) => m.from?.name ?? group.name),
+      reply: latestReply(messages, (m) => m.from?.name ?? group.name),
+      failure: latestFailure(messages, (m) => m.from?.name ?? group.name),
       approval: approval
         ? { id: approval.requestId, name: approval.message.from?.name ?? speaker?.name ?? group.name }
         : undefined,
     };
-  }, [group.messages, threadWorking, group.name, speaker?.name]);
+  }, [messages, threadWorking, group.name, speaker?.name]);
   const presenceSpeaker =
     speaker ?? awaited ?? members.find((member) => member.id === popping?.botId) ?? members[0];
 
@@ -429,11 +488,11 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
   } = useTranscriptViewport({
     ownerId: group.id,
     threadId: group.threadId,
-    messages: group.messages,
+    messages,
     pinOn: [group.busyBotId, group.working, composerDock.pad],
     hasMore: group.hasMore, rests: staysInView,
   });
-  const unreadDivider = useUnreadDivider({ threadId: group.threadId, messages: group.messages, following });
+  const unreadDivider = useUnreadDivider({ threadId: group.threadId, messages, following });
 
   useEffect(() => setFolderOpen(false), [group.id]);
   useEffect(() => setMembersOpen(false), [group.id]);
@@ -507,7 +566,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
           aria-live="off"
           aria-label={t("room.aria", { name: group.name })}
         >
-          {group.messages.length === 0 && (
+          {!branchMissing && messages.length === 0 && (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 py-24 text-center">
               <div className="flex -space-x-2">
                 {members.slice(0, 3).map((b) => (
@@ -541,7 +600,8 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
             members={members}
             locale={activeLocale()} localVoice={localSystemVoiceActive()}
             messages={windowedMessages}
-            transcript={group.messages}
+            transcript={messages}
+            allMessages={group.messages}
             pinnedSignInIds={pinnedSignInIds}
             emergingId={popping?.id}
             unreadDividerId={unreadDivider.messageId}
