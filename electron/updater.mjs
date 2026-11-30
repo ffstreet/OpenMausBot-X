@@ -206,9 +206,13 @@ export function attachUpdaterWindow(mainWindow) {
   win = mainWindow;
 }
 
+export function updaterConfigured() {
+  return app.isPackaged && existsSync(join(process.resourcesPath, "app-update.yml"));
+}
+
 /** `signals` (quietSignals): what tells a quiet moment; without them a downloaded update installs only on Restart or quit. */
 export function startUpdater(signals = null) {
-  if (!app.isPackaged) {
+  if (!updaterConfigured()) {
     updaterCoordinator = null;
     setState({ status: "idle" });
     return;

@@ -15,6 +15,7 @@ const LOCAL = "http://127.0.0.1:8799";
 const CLOUD = "https://home-7f3k2.fly.dev";
 const OTHER = "https://bots.example.test";
 const OWN = "https://omb-c-a.fly.dev";
+const originalResourcesPath = process.resourcesPath;
 
 const fixture = vi.hoisted(() => ({ autoUpdater: null, handlers: new Map(), home: "" }));
 
@@ -59,6 +60,7 @@ function mainRule() {
     path: { join: (...parts) => parts.join("/") }, os: { hostname: () => "mac" }, shell: {}, safeStorage: {},
     createCloudAccountStore: () => ({}), cloudEncryption: {}, cloudAccountStore: () => ({}), cloudSync: { accountChanged: () => {} }, accounts: { tell: () => {} }, rememberCloudHome: () => {}, rememberedCloudHome, computerSharing: null, updatesConsent: null, botLink,
     sendUpdaterState: () => {}, refreshCloudMenus: () => {}, announceCloudReady: () => {}, installCloudPlanIpc: () => {}, slog: () => {},
+    updaterConfigured: () => true,
     includedX: { onState: async () => {} }, includedPages: { onState: async () => {} }, cloudPower: { changed: () => {}, awaiting: () => false }, cloudLogins: { kick: () => {} },
     createCloudAccountClient: (options) => {
       signIn.options = options;
@@ -123,12 +125,31 @@ const settle = async () => {
 
 beforeEach(() => {
   fixture.home = mkdtempSync(join(tmpdir(), "omb-updater-home-"));
+  process.resourcesPath = fixture.home;
+  writeFileSync(join(fixture.home, "app-update.yml"), "provider: github\n");
   localOriginModule.setLocalOrigin(LOCAL);
   vi.useFakeTimers();
+});
+
+it("a desktop ZIP without an update feed never checks with the native updater", async () => {
+  rmSync(join(fixture.home, "app-update.yml"));
+  const rule = mainRule();
+  const local = page(LOCAL);
+  rule.show(local);
+  const { updater, autoUpdater, handlers } = await load(rule.pageAllowed);
+  updater.startUpdater();
+  await handlers.get("update:check")(local.event);
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+  expect(updater.appUpdater().state()).toBeNull();
+  rule.context.updaterConfigured = updater.updaterConfigured;
+  expect(bridgeFor(LOCAL, { rule }).bridge.updater).toBeUndefined();
 });
 afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
+  if (originalResourcesPath === undefined) delete process.resourcesPath;
+  else process.resourcesPath = originalResourcesPath;
   rmSync(fixture.home, { recursive: true, force: true });
 });
 
@@ -156,13 +177,14 @@ function bridgeFor(origin, { clicked = false, rule = null } = {}) {
 }
 
 it("My Cloud's page gets the update bridge, and it restarts the app only on the person's click", async () => {
-  const local = bridgeFor(LOCAL);
+  const rule = mainRule();
+  rule.show(page(LOCAL));
+  const local = bridgeFor(LOCAL, { rule });
   expect(Object.keys(local.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen"]);
-  expect(local.asked, "this computer's page has the whole bridge without asking").toEqual([]);
+  expect(local.asked).toEqual(["update:offered"]);
   await local.bridge.updater.install();
   expect(local.invoked).toEqual([["update:install"]]);
 
-  const rule = mainRule();
   rule.show(page(CLOUD), "cloud");
   const cloud = bridgeFor(CLOUD, { rule });
   expect(Object.keys(cloud.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen"]);
@@ -226,6 +248,7 @@ it("a downloaded update installs when the app quits, except a system package, wh
   const appImage = process.env.APPIMAGE;
   const resources = mkdtempSync(join(tmpdir(), "omb-updater-package-"));
   try {
+    writeFileSync(join(resources, "app-update.yml"), "provider: github\n");
     for (const [os, marker, image, installsOnQuit] of [
       ["darwin", null, null, true],
       ["win32", null, null, true],
@@ -260,6 +283,7 @@ it("a downloaded update installs by itself at a quiet moment on macOS and Window
   const resources = mkdtempSync(join(tmpdir(), "omb-updater-quiet-"));
   const quiet = { locked: () => true, idleMs: () => 0, typedAt: () => 0, shown: () => true, busy: () => null, work: async () => null, watch: () => {} };
   try {
+    writeFileSync(join(resources, "app-update.yml"), "provider: github\n");
     for (const [os, marker, image, installs] of [
       ["darwin", null, null, true],
       ["win32", null, null, true],

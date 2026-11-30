@@ -90,7 +90,6 @@ export function profileLabel(profile?: { name?: string; email?: string }): strin
 export type UpdatePhase =
   | UpdaterState["status"]
   | "up-to-date"
-  // only a self-hosted server's check reports a release it cannot install itself
   | "available"
   // or that it already runs a newer version than this page
   | "reload";
@@ -171,7 +170,7 @@ export function simpleUpdateTop(entry: Pick<UpdateEntry, "phase" | "source" | "i
     if (entry.phase === "error") return { label: t("sidebar.update.failedShort"), action: t("sidebar.update.retryAction") };
   }
   if (entry?.source === "server") {
-    if (entry.phase === "available") return { label: ready(), action: t("sidebar.update.installAction") };
+    if (entry.phase === "available") return { label: ready(), action: t(entry.installMode === "manual" ? "settings.simple.updates.seeRelease" : "sidebar.update.installAction") };
     if (entry.phase === "reload") return { label: ready(), action: t("sidebar.update.restartAction") };
   }
   return null;
@@ -236,12 +235,14 @@ export function useServerUpdateItem(enabled: boolean): UpdateEntry | null {
   }, [phase]);
 
   if (!enabled) return null;
+  const manualDesktop = pageIsThisComputer();
   const row = serverUpdateRow(phase, check, appVersion(), otherServer);
   return {
     phase,
     pending: false,
     label: row.label,
     source: "server",
+    installMode: manualDesktop && check?.install === "desktop" ? "manual" : undefined,
     item: {
       key: "update",
       label: row.label,
@@ -255,7 +256,7 @@ export function useServerUpdateItem(enabled: boolean): UpdateEntry | null {
         if (phase === "available" && check?.releaseUrl) return void openExternalLink(check.releaseUrl);
         if (phase === "reload") return window.location.reload();
         setPhase("checking");
-        void api<ServerUpdateCheck>("/api/updates/check?fresh=1", { timeoutMs: 20_000 })
+        void api<ServerUpdateCheck>(manualDesktop ? "/api/updates/check?fresh=1&channels=1" : "/api/updates/check?fresh=1", { timeoutMs: 20_000 })
           .then((next) => {
             setCheck(next);
             setPhase(serverCheckPhase(next));

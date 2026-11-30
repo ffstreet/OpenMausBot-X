@@ -2,6 +2,7 @@ import { createElement, type EffectCallback } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ServerUpdateCheck } from "@/lib/server-update";
+import { api } from "@/state/store";
 
 // React's hooks are replayed by hand.
 const f = vi.hoisted(() => ({ values: [] as unknown[], index: 0, effects: [] as EffectCallback[], check: null as unknown }));
@@ -11,7 +12,7 @@ vi.mock("react", async (original) => ({
   useEffect: (effect: EffectCallback) => { f.effects.push(effect); },
 }));
 vi.mock("@/state/store", () => ({ api: vi.fn(async () => f.check), useStore: () => ({ state: { config: {} }, dispatch: vi.fn() }) }));
-import { useServerUpdateItem } from "./SidebarProfileMenu";
+import { simpleUpdateTop, useServerUpdateItem } from "./SidebarProfileMenu";
 
 // The server the window shows, on 0.1.116 from npm, while 0.1.127 is out.
 const npmServer: ServerUpdateCheck = {
@@ -62,4 +63,19 @@ it("keeps today's row in a browser on that server and in the app on this compute
   };
   expect(await checkedRow({ location: { host: "bots.example.test" } })).toEqual(today);
   expect(await checkedRow({ ogb: { app: { version: "0.1.127", ownPage: true } }, location: { host: "127.0.0.1:8799" } })).toEqual(today);
+});
+
+it("checks published versions from a desktop ZIP and opens the release to download it", async () => {
+  const releaseUrl = "https://github.com/ffstreet/OpenMausBot-x/releases/tag/v0.1.187-x2";
+  f.check = {
+    current: "0.1.187-x1", install: "desktop", source: "fork", latest: "0.1.187-x2", available: true, releaseUrl,
+    channels: [{ id: "fork", repo: "ffstreet/OpenMausBot-x", track: "release", latest: "0.1.187-x2", available: true, releaseUrl }],
+  } satisfies ServerUpdateCheck;
+  const openExternal = vi.fn(async () => {});
+  const checked = await checkedRow({ ogb: { companion: {}, openExternal }, location: { host: "127.0.0.1:8799" } });
+  expect(api).toHaveBeenLastCalledWith("/api/updates/check?fresh=1&channels=1", { timeoutMs: 20_000 });
+  expect(checked.label).toBe("Version 0.1.187-x2 available (release notes)");
+  expect(simpleUpdateTop(entry)).toEqual({ label: "Update ready", action: "See the release" });
+  entry!.item.onSelect?.();
+  expect(openExternal).toHaveBeenCalledWith(releaseUrl);
 });
