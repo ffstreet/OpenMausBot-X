@@ -24,6 +24,27 @@ const busy = async (botId: string) => ((await ok("GET", "/api/bots")).bots as Ar
 beforeAll(async () => { fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_MODE: "hang" }); }, 120_000);
 afterAll(async () => { await fixture?.close(); });
 
+it("renames an empty department while its Chief is working in another department", async () => {
+  const chief = await newBot("Casey");
+  await ok("POST", "/api/sidebar-sections", { name: "Office", botIds: [chief.id] });
+  await ok("POST", "/api/sidebar-sections", { name: "Planning" });
+  await ok("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true, managedSections: ["Planning"], acknowledgePeerScope: true });
+  expect((await send(chief, "Start a long job.")).status).toBeLessThan(300);
+  await expect.poll(() => busy(chief.id), { timeout: 20_000 }).toBe(true);
+
+  const refused = await call("PATCH", "/api/sidebar-sections?section=Office", { name: "Operations" });
+  expect(refused.status).toBe(409);
+  expect(refused.body).toMatchObject({ errorKey: "serverError.department.renameBusy" });
+
+  const { sections } = await ok("PATCH", "/api/sidebar-sections?section=Planning", { name: "Roadmap" });
+  expect(sections).toContain("Roadmap");
+  expect(sections).not.toContain("Planning");
+  expect((await ok("GET", "/api/bots")).bots.find((bot: { id: string }) => bot.id === chief.id))
+    .toMatchObject({ section: "Office", managedSections: [] });
+  expect(await busy(chief.id)).toBe(true);
+  await runControlOmb(["interrupt", "--bot", chief.id, "--task", chief.activeTaskId, "--url", fixture.info.url]);
+}, 120_000);
+
 it("pausing a bot stops its running work and refuses new work until it is resumed", async () => {
   const ada = await newBot("Ada");
   expect((await send(ada, "Start a long job.")).status).toBeLessThan(300);
