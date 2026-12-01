@@ -169,6 +169,8 @@ export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chie
   name: string;
   memberIds: string[];
   defaultResponder: GroupDefaultResponder;
+  /** The room's own approval level, when one is set for the topic; null when it carries none. */
+  approvalMode?: import("../../shared/approval-mode").ApprovalMode | null;
   bulletin: string;
   description?: string;
   unread: boolean;
@@ -418,7 +420,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
   };
   /** What one tiny test message through this AI showed, for its current sign-in; absent until one is sent. */
   aiTest?: import("../../shared/ai-ranking").AiTestState;
-  /** Why it didn't answer: in plain words when it said (signed out, a used-up limit…), and as a word from a fixed list. */
+  /** Why it didn't answer: in plain words when it said (signed out, a used-up limitâ¦), and as a word from a fixed list. */
   aiTestError?: string; aiTestReason?: import("../../shared/ai-ranking").AiTestReason;
   models: { default: string; options: Array<{ id: string; label: string; custom?: boolean; loaded?: boolean; provider?: string; variants?: ModelVariantOption[]; effortLevels?: readonly EffortLevel[]; orgBlocked?: true; needsCliUpdate?: string; local?: import("../../shared/local-model").LocalModelFacts }> };
   capabilities?: {
@@ -621,7 +623,7 @@ export type Action =
   | {
       type: "patchGroup";
       groupId: string;
-      patch: Partial<Pick<Group, "name" | "bulletin" | "description" | "memberIds" | "defaultResponder" | "turnsPerMember" | "pinnedMessageId" | "section">>;
+      patch: Partial<Pick<Group, "name" | "bulletin" | "description" | "memberIds" | "defaultResponder" | "turnsPerMember" | "pinnedMessageId" | "section">> & { approvalMode?: Group["approvalMode"] };
     }
   | { type: "deleteGroup"; groupId: string }
   | { type: "newGroupTask"; groupId: string }
