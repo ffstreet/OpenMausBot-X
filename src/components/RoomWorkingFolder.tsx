@@ -90,7 +90,7 @@ export function RoomWorkingFolder({ group, heading = true }: { group: Group; hea
         </form>
       )}
       {error && <div className="mt-2 text-[12px] text-danger">{error}</div>}
-      {owner === true && !window.ogb?.remoteClient?.active && task && (
+      {owner === true && !window.ogb?.remoteClient?.active && task && task.conversationMove?.paused !== "deleted" && (
         <div className="mt-3">
           <button type="button" disabled={task.working} title={task.working ? t("contextWarning.busy") : undefined}
             className="inline-flex items-center gap-1.5 rounded-lg bg-raised px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-45"

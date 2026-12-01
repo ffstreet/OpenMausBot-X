@@ -164,6 +164,9 @@ it.skipIf(process.platform === "win32")("moves idle conversations in both direct
     expect(await topic(native)).toMatchObject({ conversationMove: { botId: beta.id, paused: "deleted" } });
     expect((await history(native)).some((line) => line.text === reply)).toBe(true);
     await api("POST", `${route}/messages`, { threadId: native, text: "New message" }, 409);
+    await api("PATCH", `${route}/tasks/${native}`, { cwd: old }, 409);
+    await api("PATCH", `${route}/tasks/${native}/execution`, { modelSelection: null }, 409);
+    await api("POST", `${route}/tasks/${native}/forks`, { latest: true }, 409);
   } finally {
     rmSync(gate, { force: true });
     await waitForExit(restarted, { signal: "SIGTERM" });

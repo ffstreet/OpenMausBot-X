@@ -9,7 +9,7 @@ import type { ModelSelection } from "../contracts.ts";
 import type { ServerErrorBody } from "../../shared/server-text.ts";
 
 interface RoomExecutionRouteDeps {
-  store: Pick<Store, "group" | "groupTaskByThread" | "patchGroupTask">;
+  store: Pick<Store, "group" | "groupTaskByThread" | "groupTopicPause" | "patchGroupTask">;
   visible(auth: RequestAuth, threadId: string): boolean;
   refusal(auth: RequestAuth, threadId: string): string | null;
   checkedModel(raw: unknown): { ok: true; selection: ModelSelection } | ({ ok: false; status: number } & ServerErrorBody);
@@ -30,6 +30,7 @@ export function createRoomExecutionRoutes(deps: RoomExecutionRouteDeps): RouteHa
     const refusal = deps.refusal(auth, threadId);
     if (refusal) return json(res, 403, { error: refusal });
     const body = await readBody(req);
+    if (deps.store.groupTopicPause(groupId, threadId) === "deleted") return json(res, 409, { error: "This conversation is read-only." });
     if (!body || typeof body !== "object" || Array.isArray(body) ||
       Object.keys(body).some((key) => !["surface", "remoteDesktopId", "modelSelection"].includes(key))) {
       return json(res, 400, { error: "Send a room topic computer or model setting." });
