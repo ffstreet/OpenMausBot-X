@@ -7,6 +7,7 @@ import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { api, type Bot, type Group, type GroupTask } from "@/state/store";
 import { EffortRow, ModelPicker } from "./ModelPicker";
+import { Select } from "./Select";
 import { PlaceChip } from "./PlaceChip";
 import { RemoteDesktopPicker, useRemoteDesktops } from "./RemoteDesktopPanel";
 import type { SidebarMenuItem } from "./SidebarPopoverMenu";
@@ -33,6 +34,7 @@ export function useRoomTopicExecution(group?: Group, members?: Bot[], startsThre
 
 function RoomTopicExecution({ groupId, task, member, onClose }: { groupId: string; task: GroupTask; member: Bot; onClose: () => void }) {
   const titleId = useId();
+  const repliesId = useId();
   const dispatch = useStoreDispatch();
   const config = useStoreSelector((s) => s.config);
   const desktops = useRemoteDesktops(config?.remoteDesktopManagement ? config : null);
@@ -100,6 +102,21 @@ function RoomTopicExecution({ groupId, task, member, onClose }: { groupId: strin
     </div>
     {task.modelSelection && !saving && <EffortRow compact bot={pickerBot} label={t("model.section.effort")}
       onSelectionChange={(modelSelection) => void save({ modelSelection })} />}
+    {task.conversationMove && <div className="mt-2 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <label htmlFor={repliesId}>{t("room.execution.replies")}</label>
+        <Select id={repliesId} size="sm" disabled={saving} value={task.conversationMove.followRoomRules ? "room" : "original"}
+          onChange={(event) => void save({ followRoomRules: event.target.value === "room" })}>
+          <option value="original">{task.conversationMove.botName}</option>
+          <option value="room">{t("room.execution.followRoomRules")}</option>
+        </Select>
+      </div>
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-0.5 shrink-0" checked={Boolean(task.conversationMove.sharePrivateHistory)} disabled={saving || task.working}
+          onChange={(event) => void save({ sharePrivateHistory: event.target.checked })} />
+        <span>{t("chat.move.sharePrivateHistory")}<span className="block text-ink-secondary">{t("chat.move.modelAccess")}</span></span>
+      </label>
+    </div>}
     {error && <p className="mt-1 break-words text-[12px] text-danger" role="alert">{error}</p>}
   </section>;
 }

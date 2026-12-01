@@ -28,6 +28,7 @@ function MovePanel({ threadId, label, onClose }: { threadId: string; label: stri
   const destinationId = useId();
   const [preview, setPreview] = useState<ConversationMovePreview>();
   const [id, setId] = useState("");
+  const [sharePrivateHistory, setSharePrivateHistory] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -59,7 +60,7 @@ function MovePanel({ threadId, label, onClose }: { threadId: string; label: stri
     setError("");
     try {
       const result = await api<ConversationMoveResult>(endpoint, {
-        method: "POST", body: JSON.stringify({ operationId: operation.current, revision: preview.revision, sourceId: preview.sourceId, targetId: destination.id }),
+        method: "POST", body: JSON.stringify({ operationId: operation.current, revision: preview.revision, sourceId: preview.sourceId, targetId: destination.id, ...(preview.direction === "room" ? { sharePrivateHistory } : {}) }),
       });
       if (!result) return;
       const { dispatch, state } = store;
@@ -97,6 +98,11 @@ function MovePanel({ threadId, label, onClose }: { threadId: string; label: stri
       <span className="block">{t("chat.move.responder", { name: responder.name })}</span>
       <span className="block">{t(access, { name: destination.name })}</span>
     </p>}
+    {destination && preview?.direction === "room" && <label className="mt-2 flex items-start gap-2">
+      <input type="checkbox" className="mt-0.5 shrink-0" checked={sharePrivateHistory} disabled={saving}
+        onChange={(event) => { operation.current = undefined; setSharePrivateHistory(event.target.checked); }} />
+      <span>{t("chat.move.sharePrivateHistory")}<span className="block text-ink-secondary">{t("chat.move.modelAccess")}</span></span>
+    </label>}
     {error && <p role="alert" className="mt-1 break-words text-danger">{error}</p>}
     {preview && destination && <button type="button" disabled={saving} className="ui-pill mt-2" onClick={() => void move()}>{t("chat.move.confirm")}</button>}
   </section>;

@@ -1,3 +1,4 @@
+import { roomModelMessages } from "./room-model-context.ts";
 import { createHash } from "node:crypto";
 
 import { formatQuestionAnswers } from "../shared/ask-question.ts";
@@ -102,7 +103,10 @@ export function createRoomReactionNotes(deps: { store: Pick<Store, "groupByThrea
     const entries = waiting.get(key);
     waiting.delete(key);
     const notes = [...entries?.values() ?? []].flatMap(({ threadId, messageId, by, at }) => {
-      const message = deps.store.messagesFor(threadId).find((candidate) => candidate.id === messageId);
+      const group = deps.store.groupByThread(threadId);
+      if (group?.id !== groupId) return [];
+      const move = group.tasks?.find((task) => task.threadId === threadId)?.conversationMove;
+      const message = roomModelMessages(deps.store.messagesFor(threadId), move, botId).find((candidate) => candidate.id === messageId);
       const reaction = message && feelings(message).find((candidate) => candidate.by === by && (candidate.at ?? 0) === at);
       return message?.text && message.from?.botId === botId && reaction ? [reactionNote(message, reaction, userName)] : [];
     });

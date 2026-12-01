@@ -1,4 +1,5 @@
 import type { GroupTask as GroupTaskRecord } from "../shared/wire.ts";
+import { roomModelMessages } from "./room-model-context.ts";
 import { newId } from "./contracts.ts";
 import * as mdb from "./message-db.ts";
 import type { BotRecord, Message, TaskRecord } from "./store.ts";
@@ -28,9 +29,17 @@ function registerImportedFork<T extends { threadId: string }>(task: T, history: 
 
 export function createGroupFork(source: GroupTaskRecord, path: Message[], sourceMessageId: string | undefined,
   register: (task: GroupTaskRecord) => void): GroupTaskRecord | null {
-  const fork = forkHistory(path, sourceMessageId);
+  const shared = roomModelMessages(path, source.conversationMove);
+  const fork = forkHistory([...shared], sourceMessageId);
   if (!fork) return null;
   const { history, messageId } = fork;
+  if (shared !== path) {
+    const included = new Set(history.map(({ id }) => id));
+    for (const [index, row] of history.entries()) {
+      if (row.parentId && !included.has(row.parentId)) row.parentId = history[index - 1]?.id ?? null;
+      if (row.replyToId && !included.has(row.replyToId)) delete row.replyToId;
+    }
+  }
   const createdAt = Date.now();
   const task: GroupTaskRecord = {
     threadId: newId(),

@@ -484,7 +484,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       if (store.groupTopicPause(group.id, threadId)) return json(res, 409, { error: "The bot bound to this topic is unavailable." });
       const bound = store.groupTaskByThread(group.id, threadId)?.conversationMove;
-      if (bound && channelMode !== "chat") return json(res, 409, { error: "A moved topic has one reply bot." });
+      if (bound && channelMode !== "chat") return json(res, 409, { error: "Moved topics support chat messages." });
       if (body.editedMessageId !== undefined) {
         if (channelMode !== "chat" || body.pointed != null || typeof body.editedMessageId !== "string") {
           return json(res, 400, { error: "an edited message must be a plain chat line" });

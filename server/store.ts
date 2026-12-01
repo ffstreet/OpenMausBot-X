@@ -50,7 +50,7 @@ import { createBotFork, createGroupFork } from "./store-forks.ts";
 import { branchLeafFrom } from "../shared/conversation-branch.ts";
 import { createThreadBotIndex } from "./thread-bot-index.ts";
 import { afterNewLine } from "./room-thread-close.ts";
-import { activeGroupTask, groupTaskByThread, groupTasks, migrateGroupTaskRead, mirrorActiveGroupTask, refreshGroupUnread, setGroupTaskRead, syncGroupReadPatch } from "./group-task-state.ts";
+import { activeGroupTask, applyGroupTaskPatch, groupTaskByThread, groupTasks, migrateGroupTaskRead, mirrorActiveGroupTask, refreshGroupUnread, setGroupTaskRead, syncGroupReadPatch } from "./group-task-state.ts";
 import { ACTIVITY_BUSY, BotActivityStore } from "./bot-activity.ts";
 export { mentionedBots, normalizeGroupDefaultResponder, roomResponders } from "./room-routing-members.ts";
 export { ACTIVITY_BUSY } from "./bot-activity.ts";
@@ -63,7 +63,7 @@ export type {
 export type { GroupTask as GroupTaskRecord, BotProject as BotProjectRecord } from "../shared/wire.ts";
 export type { InstalledPlaybook, InstalledPackageMetadata, MausColor, MausExpression } from "../shared/wire.ts";
 
-export type Message = WireMessage & { /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; fileCwd?: string | null; stoppedContinuation?: import("./host/stopped-continuation.ts").StoppedContinuation };
+export type Message = WireMessage & { /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; roomMoveRevision?: string; fileCwd?: string | null; stoppedContinuation?: import("./host/stopped-continuation.ts").StoppedContinuation };
 
 export interface GroupPackageStamp {
   installId: string;
@@ -729,12 +729,12 @@ export class Store {
     return groupTopicPause(this.group(groupId), threadId, (botId) => Boolean(this.bot(botId)));
   }
 
-  moveConversation(threadId: string, bot: BotRecord, group: GroupRecord, intoRoom: boolean, revision: string): void {
+  moveConversation(threadId: string, bot: BotRecord, group: GroupRecord, intoRoom: boolean, revision: string, sharePrivateHistory = false): void {
     const task = intoRoom ? this.taskByThread(bot.id, threadId) : this.groupTaskByThread(group.id, threadId);
     if (!task) throw new Error("Conversation no longer belongs to its source.");
     const cwd = conversationCwd(task, bot, group, intoRoom, this.initialLanguage);
     this.keepMessageFolders(threadId, cwd.history); if (intoRoom) fillDirectMessageAuthors(this.messagesFor(threadId), threadId, bot);
-    const { nextBot, nextGroup } = changeConversationOwner(task, bot, group, intoRoom ? "room" : "private", cwd.current, revision, this.mirrorActiveTask);
+    const { nextBot, nextGroup } = changeConversationOwner(task, bot, group, intoRoom ? "room" : "private", cwd.current, revision, this.mirrorActiveTask, sharePrivateHistory);
     nextBot.unread = nextBot.tasks?.some(taskCountsAsBotUnread) ?? false;
     this.registry.move(this.bots.map((item) => item === bot ? nextBot : item), this.groups.map((item) => item === group ? nextGroup : item));
     Object.assign(bot, nextBot);
@@ -952,17 +952,7 @@ export class Store {
     const task = this.groupTaskByThread(groupId, threadId);
     if (!group || !task) return null;
     this.commitGroupChange(group, "the thread change", () => {
-      if (patch.title !== undefined) task.title = patch.title.trim().slice(0, 80) || UNTITLED_TASK;
-      if (patch.nextCwd !== undefined) task.nextCwd = patch.nextCwd;
-      if (patch.modelSelection === null) delete task.modelSelection;
-      else if (patch.modelSelection) task.modelSelection = { ...patch.modelSelection };
-      if (patch.surface === null) delete task.surface;
-      else if (patch.surface) task.surface = patch.surface;
-      if (patch.remoteDesktopId === null) delete task.remoteDesktopId;
-      else if (patch.remoteDesktopId) task.remoteDesktopId = patch.remoteDesktopId;
-      if (patch.pinned) task.pinned = true; else if (patch.pinned === false) delete task.pinned; if (patch.activity) task.activity = patch.activity; else if (patch.activity === null) delete task.activity;
-      for (const key of ["turnTimeoutMinutes", "archivedAt"] as const) if (patch[key] === null) delete task[key]; else if (patch[key] !== undefined) task[key] = patch[key];
-      if (patch.closed) Object.assign(task, { closedAt: patch.closed.at, closedBy: structuredClone(patch.closed.by) }); else if (patch.closed === null) { delete task.closedAt; delete task.closedBy; }
+      applyGroupTaskPatch(task, patch);
     });
     this.emit({ type: "group", groupId });
     return task;
@@ -1096,9 +1086,14 @@ export class Store {
     return null;
   }
 
+  private roomMoveRevision(threadId: string): string | undefined {
+    const move = this.groupByThread(threadId)?.tasks?.find((task) => task.threadId === threadId)?.conversationMove;
+    return move?.roomContextId ?? move?.revision;
+  }
+
   appendMessage(threadId: string, message: Omit<Message, "id" | "at"> & { at?: number }, command?: Command): Message {
     const t = this.thread(threadId);
-    const full: Message = { id: newId(), at: Date.now(), parentId: t.activeLeafId, ...redactBotAuthored(message) };
+    const full: Message = { id: newId(), at: Date.now(), parentId: t.activeLeafId, ...redactBotAuthored(message), roomMoveRevision: this.roomMoveRevision(threadId) };
     const persist = () => { mdb.appendMessage(threadId, full); return full; };
     const committed = command ? runCommand(command, persist) : persist();
     if (committed.id !== full.id) return committed;
@@ -1120,7 +1115,7 @@ export class Store {
     const t = this.thread(threadId);
     const anchorExists = anchorId !== undefined && t.messages.some((m) => m.id === anchorId);
     if (!anchorExists || t.activeLeafId === anchorId) return this.appendMessage(threadId, message);
-    const full: Message = { id: newId(), at: Date.now(), ...redactBotAuthored(message), parentId: anchorId };
+    const full: Message = { id: newId(), at: Date.now(), ...redactBotAuthored(message), parentId: anchorId, roomMoveRevision: this.roomMoveRevision(threadId) };
     const children = t.messages.filter((m) => m.parentId === anchorId);
     t.messages.push(full); this.threads.grew(threadId, full);
     mdb.insertMessage(threadId, full);
@@ -1176,7 +1171,7 @@ export class Store {
       // Regenerate and Try again send the stored words back: an automation's line stays the automation's.
       ...(source.automated === true && source.text?.trim() === text.trim() ? { automated: true, ...(source.waitId ? { waitId: source.waitId } : {}) } : {}),
       ...(sendId ? { sendId } : {}), ...(sender ? { sender } : {}),
-      ...(dataContext ? { dataContext } : {}), ...from,
+      ...(dataContext ? { dataContext } : {}), ...from, roomMoveRevision: this.roomMoveRevision(threadId),
     };
     t.messages.push(full); this.threads.grew(threadId, full);
     t.activeLeafId = full.id; mdb.appendMessage(threadId, full);

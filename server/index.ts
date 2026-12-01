@@ -18,7 +18,7 @@ import { claudeCompactionDisabled, createConversationCompaction } from "./host/c
 import { compactionReading } from "./context-budget.ts";
 import { autoCompactWindow } from "./drivers/claude.ts";
 import { RoomContextTracker, roomResetNote } from "./room-context.ts";
-import { createRoomTranscript, GROUP_CONTEXT_MESSAGES } from "./host/room-transcript.ts";
+import { createRoomTranscript, GROUP_CONTEXT_MESSAGES, heldReplayFor } from "./host/room-transcript.ts"; import { roomModelMessages } from "./room-model-context.ts";
 import { createRoomSessions } from "./host/room-sessions.ts";
 import { LentComputers, provenRequestPerson, SharedComputers, sharedComputerOperation } from "./shared-computers.ts"; import { lentScreenResult } from "./lent-screen-guidance.ts"; import { DeviceLinks } from "./device-links.ts"; import { createLentMcp, isLentMcpPath } from "./lent-mcp.ts";
 import { cloudHomeLendingRefusal, cloudHomeOwnTurnRefusal, createCloudRoutineAuthors, ownerOnlyConversation } from "./cloud-lending.ts"; import { createOwnHome, oneOwner, selfHostedPersonName } from "./own-home.ts"; import { createPlacesElsewhere } from "./places-elsewhere.ts"; import { createPlacesElsewhereRoutes } from "./routes/places-elsewhere.ts"; import { assertRoomFolder } from "./room-folder.ts"; import { cloudConnectedAppsBrokerUrl, startCloudHomeConnectedApps, stopCloudHomeConnectedApps } from "./cloud-connected-apps.ts"; import { createTeamConnectionsHost } from "./host/team-connections-host.ts"; import { createCloudLendingTurns } from "./host/cloud-lending-turns.ts"; import { createTeamConnectionRoutes } from "./routes/team-connections.ts";
@@ -296,7 +296,7 @@ import { createRoomJobs, parallelRoomJobsEnabled, type RoomRoundLine } from "./h
 import { projectRoom } from "./host/room-projection.ts"; import { markGroupThreadUnreadAfterTurn } from "./group-task-state.ts";
 import { createDelegatedLevel } from "./host/delegated-level.ts";
 import { createLiveApprovalMode } from "./host/live-approval.ts";
-import { CONSENT_RULE, continuedOrigin, escapeNotes, labelledLine, OUTSIDE, peerLineText, peerProvenanceNote, quoteInNote, reportNote, requestWorkOrigin, type WorkOrigin } from "./peer-provenance.ts"; import { lineNote, PROVENANCE_PROMPT } from "./provenance-label.ts"; import { openRoomThread } from "./host/room-new-thread.ts"; import { createLineLabels } from "./host/line-labels.ts";
+import { CONSENT_RULE, continuedOrigin, escapeNotes, labelledLine, OUTSIDE, peerLineText, peerProvenanceNote, quoteInNote, reportNote, requestWorkOrigin, type WorkOrigin } from "./peer-provenance.ts"; import { PROVENANCE_PROMPT } from "./provenance-label.ts"; import { openRoomThread } from "./host/room-new-thread.ts"; import { createLineLabels } from "./host/line-labels.ts";
 import { decideRoomPost, emptyRoomPostBudget, type RoomPostAttempt, type RoomPostBudget } from "./room-post-budget.ts";
 import { messagePages, pageMessage, pageSize, slimMessage } from "./host/message-pages.ts"; import { SUGGESTION_MAX_AGE_MS, suggestedSelection } from "./host/suggested-selection.ts"; import { otherProviderSelection } from "./checker-model.ts"; import { checkWorkFile, createCheckWork } from "./host/check-work.ts";
 import { coordinateResultMessage, createAsksActingPerson, createTeammatePrompts } from "./host/teammate-prompts.ts"; import { createPersonalReach } from "./host/personal-reach.ts"; import { createMausBotOwnChat } from "./host/mausbot-own-chat.ts"; import { moveMemoryLayer } from "./memory-move.ts";
@@ -318,7 +318,7 @@ import * as tts from "./tts/index.ts";
 import { voiceNoteFailure } from "./tts/errors.ts";
 import { createDecider, deciderReady, describeDecider } from "./decider/index.ts"; import { createExtractor, describeHelpers } from "./extractor/index.ts";
 import { createStopLineRoutes } from "./routes/stop-line.ts"; import { createSuggestedReplyRoutes } from "./routes/suggested-reply.ts"; import { lightModelFor } from "./suggested-reply/light-model.ts"; import { createSkillBurgerRoutes } from "./skill-burger/routes.ts"; import { migrateBotBurgers, skillBurgerEnabled } from "./skill-burger/store.ts"; import { createSkillBurgerRuns } from "./skill-burger/runs.ts"; import { decideRoomResponder } from "./decider/room-routing.ts"; import { roomRoutingInput } from "./host/room-routing-input.ts";
-import { autoRoomDefault, roomTurnMembers } from "./room-routing-members.ts";
+import { autoRoomDefault, movedRoomRouting, roomTurnMembers } from "./room-routing-members.ts";
 import { liveHistoryFrom, LiveSessionError, type LiveBot, type LiveHistoryMessage } from "./live-call.ts";
 import { LiveCallController, LiveCallSignedOutError } from "./live-call-controller.ts"; import { liveSessionWiring } from "./live-session-wiring.ts";
 import { liveCallSettings, liveSettingsFor, liveSettingsForClient, saveLiveSettings } from "./live-settings.ts"; import { azureLiveCallRefusal, liveScopeRefusal } from "./live-access.ts";
@@ -4268,26 +4268,6 @@ function setRoomHold(groupId: string, botId: string, held: boolean): GroupRecord
   if (change.held.length || change.released.length) store.patchGroup(groupId, { holds: change.holds });
   if (held) void interruptHeldMember(groupId, botId);
   return store.group(groupId) ?? null;
-}
-
-function heldReplayFor(groupId: string, threadId: string, botId: string, userName: PersonName, roomContext: string): { block: string; messageIds: string[] } {
-  const entries = (store.group(groupId)?.heldMessages?.[botId] ?? []).filter((entry) => entry.threadId === threadId);
-  if (!entries.length) return { block: "", messageIds: [] };
-  const messages = store.messagesFor(threadId);
-  const byId = new Map(messages.map((message) => [message.id, message]));
-  const lines = entries.flatMap((entry) => {
-    const message = byId.get(entry.messageId);
-    if (!message?.text) return [];
-    const speaker = message.role === "user" ? speakerOf(userName, message) : message.from ? peerName(message.from.name) : "Bot";
-    const heldNote = lineNote(message, { shared: false, name: () => speaker }), line = `${heldNote ? `${heldNote}\n` : ""}${speaker}: ${escapeNotes(transcriptText(message, byId, userName)).slice(0, 1_000)}`;
-    return roomContext.includes(line) ? [`${speaker}: (in the conversation above) ${escapeNotes(message.text).slice(0, 120)}`] : [line];
-  });
-  return {
-    block: lines.length
-      ? `\n\nYou were stopped (held) in this room and have just been brought back. While you were held, these messages were addressed to you:\n${lines.join("\n")}`
-      : "",
-    messageIds: entries.map((entry) => entry.messageId),
-  };
 }
 
 function clearHeldReplay(groupId: string, botId: string, messageIds: readonly string[]): void {
@@ -9403,7 +9383,8 @@ function teammateReportContext(requestId: string, readerBotId?: string): string 
   return `${reportNote(bot ?? "Teammate")}\n${JSON.stringify({ bot, task: escapeNotes(node.text), status: node.status, result: escapeNotes(node.result) })}`;
 }
 
-const roomTranscript = createRoomTranscript({ store, teammateReportContext });
+const movedRoomTopic = (threadId: string) => store.groupByThread(threadId)?.tasks?.find((task) => task.threadId === threadId)?.conversationMove;
+const roomTranscript = createRoomTranscript({ store, moveForThread: movedRoomTopic, teammateReportContext });
 
 const roomPostBudgets = new Map<string, RoomPostBudget>();
 const ROOM_POST_MAX_CHARS = 4_000;
@@ -9482,7 +9463,7 @@ async function runClaimedGroupMemberTurn(
   const group = store.group(groupId);
   const bot = store.bot(botId);
   const bound = store.groupTaskByThread(groupId, threadId)?.conversationMove;
-  if (bound && (bound.botId !== botId || store.groupTopicPause(groupId, threadId))) return false;
+  if (bound && (!group?.memberIds.includes(botId) || store.groupTopicPause(groupId, threadId))) return false;
   const ownsThread = group?.dm
     ? group.threadId === threadId
     : Boolean(group && store.groupTaskByThread(group.id, threadId));
@@ -9590,16 +9571,15 @@ async function runClaimedGroupMemberTurn(
   if (instance.adapter.capabilities.hooks === true && hooksEnabled()) {
     integrations.hooks = hooksIntegration(bot.id, threadId, internalGeneration);
   }
-  const latestUser = [...store.activePath(threadId)].reverse().find(
-    (message) => message.role === "user" && message.kind === "text" && message.text,
-  );
+  const modelMessages = roomModelMessages(store.activePath(threadId), bound, botId);
+  const latestUser = modelMessages.findLast((message) => message.role === "user" && message.kind === "text" && message.text);
   const usesNativeImageInput = instance.adapter.capabilities.nativeImageInput === true;
   // A drained burst runs as one turn: recover its lines by queueId, not position.
   const burstIds = new Set(operation?.queuedQueueIds ?? []);
   const burstOverrides: Array<{ messageId: string; text: string }> = [];
   const burstLines: Array<ReturnType<typeof extractTurnImages>> = [];
   if (usesNativeImageInput && !cardContinuation) {
-    for (const message of store.activePath(threadId)) {
+    for (const message of modelMessages) {
       if (message.role !== "user" || message.kind !== "text" || !message.text) continue;
       if (!message.queueId || !burstIds.has(message.queueId)) continue;
       const resolved = extractTurnImages(message.text);
@@ -9664,7 +9644,7 @@ async function runClaimedGroupMemberTurn(
   const stillOwnsThread = readyGroup?.dm
     ? readyGroup.threadId === threadId
     : Boolean(readyGroup && store.groupTaskByThread(readyGroup.id, threadId));
-  if (!readyGroup || !stillOwnsThread || !readyGroup.memberIds.includes(readyBot.id)) return false;
+  if (!readyGroup || !stillOwnsThread || !readyGroup.memberIds.includes(readyBot.id) || (bound && store.groupTopicPause(groupId, threadId))) return false;
   const setupChanged =
     (!selectedModel && registry.get(readyBot.modelSelection.instanceId) !== ownInstance) || registry.get(turnSelection.instanceId) !== instance ||
     roomTurnApprovalMode(readyBot, threadId, orchestration) !== preparedApprovalMode ||
@@ -9928,7 +9908,7 @@ async function runClaimedGroupMemberTurn(
       : "");
   const resolvedCoordinationImages = extractContinuationImages(coordinationReminder, usesNativeImageInput), liveRosterBlock = !orchestration?.liveRoster || orchestration.resumed ? "" : `\n\n${orchestration.liveRoster}`;
   const { images: turnImages, videos: turnVideos } = usesNativeImageInput ? await turnMedia([...burstLines, resolvedLatestImages, resolvedContinuationImages, resolvedCoordinationImages], instance.adapter.capabilities) : { images: [], videos: [] };
-  const heldReplay = heldReplayFor(group.id, threadId, bot.id, userName, roomContext);
+  const heldReplay = heldReplayFor(store, group.id, threadId, bot.id, userName, roomContext, bound);
   const roomTail = `\n\n(Reply to the conversation above as ${bot.name}.)${learnBlock}${heldReplay.block}${resolvedContinuationImages.text ? `\n\n${resolvedContinuationImages.text}` : ""}${resolvedCoordinationImages.text}${liveRosterBlock}${finalTurnBlock(spoken)}`;
   const text = roomContext + roomTail;
 
@@ -10539,9 +10519,9 @@ function startGroupTurn(
   }
   const fixed = store.groupTaskByThread(group.id, threadId)?.conversationMove;
   if (fixed && (channelMode !== "chat" || store.groupTopicPause(group.id, threadId))) {
-    throw Object.assign(new Error("Only the bound bot can reply in this topic. Move it to a private conversation to continue elsewhere."), { status: 409 });
+    throw Object.assign(new Error("This moved conversation cannot receive that message."), { status: 409 });
   }
-  const members = (fixed ? [fixed.botId] : group.memberIds)
+  const members = group.memberIds
     .map((id) => store.bot(id))
     .filter((bot): bot is NonNullable<typeof bot> => Boolean(bot));
   const isHeld = (member: { id: string }) => roomHeld(group, member.id);
@@ -10553,15 +10533,17 @@ function startGroupTurn(
     throw Object.assign(new Error("the selected goal coordinator is not an active room member"), { status: 409 });
   }
   // Read the room before this message is appended just below.
-  const replyBot = !fixed && !group.dm && channelMode === "chat" && group.defaultResponder.kind === "auto" && replyTo?.role === "bot" ? routableMembers.find((member) => member.id === replyTo.from?.botId) : undefined;
-  const autoCandidate = !fixed && !replyBot && !group.dm && channelMode === "chat" && group.defaultResponder.kind === "auto" && deciderReady(cfg, "roomRouting");
+  const movedRouting = movedRoomRouting(fixed, group.defaultResponder, text, members, routableMembers, store.bots, options.mentions), { defaultResponder } = movedRouting;
+  const replyBot = !group.dm && channelMode === "chat" && defaultResponder.kind === "auto" && replyTo?.role === "bot" &&
+    roomModelMessages([replyTo], fixed).length ? routableMembers.find((member) => member.id === replyTo.from?.botId) : undefined;
+  const autoCandidate = !replyBot && !group.dm && channelMode === "chat" && defaultResponder.kind === "auto" && deciderReady(cfg, "roomRouting");
   const historyBeforeSend = autoCandidate
     ? (() => {
         const before = store.activePath(threadId);
         const editIndex = options.editedMessageId ? before.findIndex((row) => row.id === options.editedMessageId) : -1;
         if (editIndex >= 0) before.splice(editIndex);
         const narration = roomTurnNarrationIds(before);
-        return before.filter((m) => m.kind === "text" && m.text && !narration.has(m.id)).slice(-GROUP_CONTEXT_MESSAGES);
+        return roomModelMessages(before, fixed).filter((m) => m.kind === "text" && m.text && !narration.has(m.id)).slice(-GROUP_CONTEXT_MESSAGES);
       })()
     : [];
   const queuedGroup = options.queuedGroup;
@@ -10628,7 +10610,8 @@ function startGroupTurn(
     });
   }
   const pageBots = channelMode === "chat" ? pointedResponders(options.pointed, availableMembers, () => roomResponders(text, availableMembers, { kind: "mentions" }, options.mentions)) : [];
-  let responders = fixed ? availableMembers : pageBots.length ? pageBots : roomResponders(text, members, !group.dm && channelMode === "chat" ? autoRoomDefault(group.defaultResponder, routableMembers, replyBot) : group.defaultResponder, options.mentions);
+  for (const { name } of movedRouting.unavailable) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(threadId), "server.rooms.unavailable", { bot: name }), ok: false } });
+  let responders = movedRouting.responders ?? (pageBots.length ? pageBots : roomResponders(text, members, !group.dm && channelMode === "chat" ? autoRoomDefault(defaultResponder, routableMembers, replyBot) : defaultResponder, options.mentions));
   if (!group.dm) {
     const addressed = stopWordPlacement(text) === "adjacent" ? undefined : message.id;
     for (const held of responders.filter(isHeld)) noteHeldSkip(group.id, threadId, held, addressed);
@@ -10646,11 +10629,11 @@ function startGroupTurn(
     responders = last ? [last] : [];
   }
   // Auto's responders are a fallback until the decision model answers; the append and the return stay synchronous.
-  const autoRoute = autoCandidate && !goalCoordinator && !pageBots.length && routableMembers.length > 1 &&
+  const autoRoute = autoCandidate && !goalCoordinator && !pageBots.length && movedRouting.responders === undefined && routableMembers.length > 1 &&
     roomResponders(text, availableMembers, { kind: "mentions" }, options.mentions).length === 0;
 
   if (!responders.length && !goalCoordinator && !autoRoute) {
-    const defaultArchivedId = group.defaultResponder.kind === "member" ? group.defaultResponder.botId : undefined;
+    const defaultArchivedId = defaultResponder.kind === "member" ? defaultResponder.botId : undefined;
     const defaultArchived = archived.find((member) => member.id === defaultArchivedId);
     let unavailableMessage: string | undefined;
     if (!mentionedArchived && !availableMembers.length) {
@@ -12055,7 +12038,8 @@ ROUTES.push(createConversationMoveRoutes({
 }));
 ROUTES.push(createRoomExecutionRoutes({
   store, visible: (auth, threadId) => visibleTo(viewerFor(auth)).thread(threadId), refusal: cloudThreadRefusal,
-  hasRemoteDesktop: remoteDesktops.has, checkedModel: (raw) => {
+  busy: (threadId) => { const group = store.groupByThread(threadId); return Boolean(group && (groupThreadIsWorking(group.id, threadId) || queuedChannelSends(threadId))); },
+  clearRoomSessions: roomSessions.forget, hasRemoteDesktop: remoteDesktops.has, checkedModel: (raw) => {
     const checked = checkedModelSelection(raw);
     if (!checked.ok) return checked;
     const engine = threadEngine(checked.selection.instanceId);

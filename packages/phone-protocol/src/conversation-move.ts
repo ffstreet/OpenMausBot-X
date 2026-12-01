@@ -7,7 +7,10 @@ export interface ConversationMove {
   previousOwners: string[];
   revision: string;
   movedFrom: string;
-  /** The room topic's bound reply bot cannot answer here. */
+  followRoomRules?: boolean;
+  sharePrivateHistory?: boolean;
+  roomContextId?: string;
+  /** The room topic's original bot cannot answer here. */
   paused?: "left" | "deleted";
 }
 

@@ -36,8 +36,10 @@ function removeRoomTopic(group: GroupRecord, threadId: string): void {
   refreshGroupUnread(group);
 }
 
-function directToRoom(task: TaskRecord, bot: BotRecord, cwd: string | null, revision: string): GroupTask {
-  return { ...copyTopic(task, moveRecord(moveBot(bot), bot.id, task.conversationMove, revision)), pinnedCwd: cwd };
+function directToRoom(task: TaskRecord, bot: BotRecord, cwd: string | null, revision: string, sharePrivateHistory = false): GroupTask {
+  const move: ConversationMove = { ...moveRecord(moveBot(bot), bot.id, task.conversationMove, revision), roomContextId: newId() };
+  if (sharePrivateHistory) move.sharePrivateHistory = true;
+  return { ...copyTopic(task, move), pinnedCwd: cwd };
 }
 
 function roomToDirect(task: GroupTask, group: GroupRecord, bot: BotRecord, cwd: string | null, revision: string): TaskRecord {
@@ -61,11 +63,11 @@ export function archiveMovedConversations(bot: BotRecord): GroupRecord[] {
 export function changeConversationOwner(
   task: TaskRecord | GroupTask, bot: BotRecord, group: GroupRecord,
   direction: "room" | "private", cwd: string | null, revision: string,
-  mirrorBotTask: (bot: BotRecord, task: TaskRecord) => void,
+  mirrorBotTask: (bot: BotRecord, task: TaskRecord) => void, sharePrivateHistory = false,
 ): { nextBot: BotRecord; nextGroup: GroupRecord } {
   const nextBot = { ...bot }, nextGroup = { ...group };
   if (direction === "room") {
-    const topic = directToRoom(task as TaskRecord, bot, cwd, revision);
+    const topic = directToRoom(task as TaskRecord, bot, cwd, revision, sharePrivateHistory);
     nextGroup.tasks = [topic, ...(group.tasks ?? [])];
     refreshGroupUnread(nextGroup);
     const kept = (bot.tasks ?? []).filter((item) => item.threadId !== task.threadId);

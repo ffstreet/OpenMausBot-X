@@ -12,6 +12,7 @@ import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 it.skipIf(process.platform === "win32")("moves idle conversations in both directions with durable identity, reply ownership and access", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "omb-conversation-moves-")));
   const old = join(root, "old"), next = join(root, "next"), gate = join(root, "finish");
+  const prompts = join(root, "prompts.jsonl");
   const file = "./report.md", reply = `[Report](${file})`;
   for (const [folder, content] of [[old, "old report"], [next, "new report"]]) {
     mkdirSync(folder);
@@ -19,8 +20,9 @@ it.skipIf(process.platform === "win32")("moves idle conversations in both direct
   }
   const env = {
     FAKE_CLAUDE_RELEASE: gate,
+    FAKE_CLAUDE_PROMPTS: prompts,
     FAKE_CLAUDE_TOOL_CALLS: JSON.stringify([{ name: "Bash", hold: true }]),
-    FAKE_CLAUDE_REPLIES: JSON.stringify(Array(16).fill(reply)),
+    FAKE_CLAUDE_REPLIES: JSON.stringify(Array(32).fill(reply)),
     FAKE_CLAUDE_REPLY_STATE: join(root, "replies"),
   };
   const screen = createServer({ width: 2, height: 2, password: "move-fixture" }, () => {});
@@ -47,7 +49,9 @@ it.skipIf(process.platform === "win32")("moves idle conversations in both direct
       screen.listen(0, "127.0.0.1", () => resolve((screen.address() as { port: number }).port)));
     const { desktop } = await api<{ desktop: { id: string } }>("POST", "/api/remote-desktops",
       { kind: "vnc", name: "Move fixture", host: "127.0.0.1", port, password: "move-fixture" }, 201);
-    await api("PATCH", `/api/bots/${alpha.id}`, { computer: "remote", remoteDesktopId: desktop.id });
+    for (const bot of [alpha, beta]) {
+      await api("PATCH", `/api/bots/${bot.id}`, { computer: "remote", remoteDesktopId: desktop.id });
+    }
     const createRoom = async (name: string, memberIds: string[]) => (await api<{ group: WireGroup }>("POST", "/api/groups",
       { name, memberIds, setup: { bulletin: "", defaultResponder: { kind: "everyone" } } }, 201)).group;
     const group = await createRoom("Move lab", [alpha.id, beta.id]);
@@ -65,7 +69,7 @@ it.skipIf(process.platform === "win32")("moves idle conversations in both direct
       return body;
     };
     const history = (threadId: string, token?: string, status = 200) => api<{ messages: WireMessage[] }>("GET",
-      `/api/threads/${threadId}/messages?limit=50`, undefined, status, token).then((result) => result.messages);
+      `/api/threads/${threadId}/messages?limit=120`, undefined, status, token).then((result) => result.messages);
     const snapshot = (token?: string) => api<{ bots: WireBot[]; groups: WireGroup[] }>("GET", "/api/bots?messages=0", undefined, 200, token);
     const topic = async (threadId: string) => (await snapshot()).groups.find((room) => room.id === group.id)?.tasks?.find((item) => item.threadId === threadId);
     const waitReply = async (threadId: string, count: number) => {
@@ -117,13 +121,74 @@ it.skipIf(process.platform === "win32")("moves idle conversations in both direct
       try { return (await fetch(url + "/api/health", { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
     }, poll).toBe(true);
     expect(await api("POST", moves(id), into)).toEqual({ threadId: id, ownerId: group.id });
-    await api("POST", `${route}/messages`, { threadId: id, text: "@Beta @everyone please reply" }, 202);
+    await api("POST", `${route}/messages`, { threadId: id, text: "Continue the original work" }, 202);
     await waitReply(id, 2);
     await expect.poll(async () => (await topic(id))?.working, poll).toBe(false);
     const launch = JSON.parse(readFileSync(fixtureDumpPath, "utf8")) as { cwd: string; argv: string[] };
     expect(launch.cwd).toBe(next);
     expect(launch.argv[launch.argv.indexOf("--model") + 1]).toBe(modelSelection.model);
     expect((await history(id)).filter((line) => line.text === reply).map((line) => line.from?.botId)).toEqual([alpha.id, alpha.id]);
+
+    const sendRoom = (text: string, replyToId?: string) =>
+      api("POST", `${route}/messages`, { threadId: id, text, replyToId }, 202);
+    const readPrompt = (request: string) => {
+      const prompt = readFileSync(prompts, "utf8").trimEnd().split("\n").findLast((line) => line.includes(request));
+      expect(prompt, `engine dispatch for ${request}`).toBeDefined();
+      return prompt!;
+    };
+    const assertReplies = async (expected: string[]) => {
+      await waitReply(id, expected.length);
+      await expect.poll(async () => (await topic(id))?.working, poll).toBe(false);
+      expect((await history(id)).filter((line) => line.text === reply).map((line) => line.from?.botId)).toEqual(expected);
+    };
+
+    expect(readPrompt("Continue the original work")).toContain("Read this file");
+    await sendRoom("@Beta comment on this", uploadLine.id);
+    await assertReplies([alpha.id, alpha.id, beta.id]);
+    expect(readPrompt("@Beta comment on this")).toContain("Continue the original work");
+    expect(readPrompt("@Beta comment on this")).not.toContain("Read this file");
+    expect(readPrompt("@Beta comment on this")).not.toContain("fixture.txt");
+    await sendRoom("@everyone please reply");
+    await assertReplies([alpha.id, alpha.id, beta.id, alpha.id, beta.id]);
+
+    const executionRoute = `${route}/tasks/${id}/execution`;
+    await api("PATCH", executionRoute, { followRoomRules: true, sharePrivateHistory: true });
+    expect(await topic(id)).toMatchObject({ conversationMove: { followRoomRules: true, sharePrivateHistory: true } });
+    await sendRoom("Follow the room default");
+    await assertReplies([alpha.id, alpha.id, beta.id, alpha.id, beta.id, alpha.id, beta.id]);
+    expect(readPrompt("Follow the room default")).toContain("Read this file");
+    await api("PATCH", executionRoute, { followRoomRules: false, sharePrivateHistory: false });
+    await sendRoom("@Beta check the new settings", uploadLine.id);
+    const delivered = [alpha.id, alpha.id, beta.id, alpha.id, beta.id, alpha.id, beta.id, beta.id];
+    await assertReplies(delivered);
+    expect(readPrompt("@Beta check the new settings")).not.toContain("Read this file");
+
+    await api("PATCH", route, { memberIds: [alpha.id] });
+    await sendRoom("@Beta unavailable?");
+    const unavailable = await history(id);
+    expect(unavailable.some((line) => line.tool?.name?.includes("Beta") && line.tool.ok === false)).toBe(true);
+    await assertReplies(delivered);
+    await api("PATCH", route, { memberIds: [alpha.id, beta.id] });
+
+    const stopBeta = async (text: string) => {
+      rmSync(gate, { force: true });
+      const before = new Set((await history(id)).map(({ id: messageId }) => messageId));
+      await sendRoom(text);
+      await expect.poll(async () => (await history(id)).some((line) =>
+        !before.has(line.id) && line.tool?.name === "Bash"), poll).toBe(true);
+      await api("POST", `${route}/interrupt`, { threadId: id });
+      await expect.poll(async () => (await topic(id))?.working, poll).toBe(false);
+      const stop = (await history(id)).findLast((line) => !before.has(line.id) && line.canContinue);
+      expect(stop?.from?.botId).toBe(beta.id);
+      writeFileSync(gate, "ready");
+      return `/api/threads/${id}/messages/${stop!.id}/continue`;
+    };
+    const resumeBeta = await stopBeta("@Beta start this turn");
+    await api("POST", resumeBeta, undefined, 202);
+    await assertReplies([...delivered, beta.id]);
+    expect(JSON.parse(readFileSync(fixtureDumpPath, "utf8")).cwd).toBe(next);
+    expect(readPrompt("Resume the stopped turn below")).toContain("@Beta start this turn");
+    expect(readPrompt("Resume the stopped turn below")).not.toContain("Read this file");
 
     const native = group.threadId;
     await api("POST", `${route}/messages`, { threadId: native, text: "@Beta Reply first" }, 202);
@@ -137,6 +202,7 @@ it.skipIf(process.platform === "win32")("moves idle conversations in both direct
     expect((await preview(empty.threadId)).targets.map(({ id: value }) => value)).toEqual([alpha.id, beta.id]);
     await postMove(empty.threadId, beta.id, "chosen-responder");
 
+    const stoppedBeforeMove = await stopBeta("@Beta take another turn");
     await api("PATCH", `${route}/tasks/${id}`, { cwd: old });
     await api("PATCH", route, { memberIds: [beta.id] });
     expect(await topic(id)).toMatchObject({ conversationMove: { paused: "left" } });
@@ -144,6 +210,7 @@ it.skipIf(process.platform === "win32")("moves idle conversations in both direct
     expect(await preview(id)).toMatchObject({ responder: { id: alpha.id } });
     await postMove(id, alpha.id, "move-out");
     expect(await topic(id)).toBeUndefined();
+    expect(await api("POST", stoppedBeforeMove, undefined, 409)).toMatchObject({ code: "stopped_turn_bot_changed" });
     await api("POST", moves(id), into, 409);
     const saved = (await snapshot()).bots.find((bot) => bot.id === alpha.id)?.tasks?.find((item) => item.threadId === id);
     expect(saved).toMatchObject({ cwd: next, nextCwd: old, modelSelection, surface: "remote", remoteDesktopId: desktop.id, conversationMove: { previousOwners: [alpha.id, group.id] } });

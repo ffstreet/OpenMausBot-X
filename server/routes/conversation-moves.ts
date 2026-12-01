@@ -64,7 +64,8 @@ export function createConversationMoveRoutes({ store, privateAudience, visible, 
     };
     if (method === "GET") return json(res, 200, preview);
     if (!body || typeof body.operationId !== "string" || !/^[\w-]{1,80}$/.test(body.operationId) ||
-      typeof body.sourceId !== "string" || typeof body.targetId !== "string" || !Object.hasOwn(body, "revision")) {
+      typeof body.sourceId !== "string" || typeof body.targetId !== "string" || !Object.hasOwn(body, "revision") ||
+      (body.sharePrivateHistory !== undefined && (typeof body.sharePrivateHistory !== "boolean" || !bot))) {
       return json(res, 400, { error: "Confirm a move from the current conversation to a destination." });
     }
     if (body.sourceId !== source.id || body.revision !== preview.revision) {
@@ -74,7 +75,7 @@ export function createConversationMoveRoutes({ store, privateAudience, visible, 
     if (!destination) return json(res, 409, { error: "That destination is no longer available." });
     const bound = bot ?? store.bot(destination.id)!;
     const group = room ?? store.group(destination.id)!;
-    store.moveConversation(threadId, bound, group, Boolean(bot), body.operationId);
+    store.moveConversation(threadId, bound, group, Boolean(bot), body.operationId, body.sharePrivateHistory === true);
     changed(threadId);
     return json(res, 200, { threadId, ownerId: destination.id } satisfies ConversationMoveResult);
   };

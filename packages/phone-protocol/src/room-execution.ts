@@ -8,4 +8,7 @@ export interface RoomExecutionSettings {
 }
 
 /** Null clears an individual pick. Omitted fields leave the saved choice in place. */
-export type RoomExecutionPatch = { [K in keyof RoomExecutionSettings]?: RoomExecutionSettings[K] | null };
+export type RoomExecutionPatch = { [K in keyof RoomExecutionSettings]?: RoomExecutionSettings[K] | null } & {
+  followRoomRules?: boolean;
+  sharePrivateHistory?: boolean;
+};

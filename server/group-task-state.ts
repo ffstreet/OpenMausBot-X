@@ -1,6 +1,7 @@
+import { UNTITLED_TASK } from "./thread-title.ts";
 import type { GroupTask } from "../shared/wire.ts";
 import { settleRoomThreadClose } from "./room-thread-close.ts";
-import type { GroupRecord, Store } from "./store.ts";
+import type { GroupRecord, GroupTaskPatch, Store } from "./store.ts";
 
 export function groupTasks(group: GroupRecord | undefined): GroupTask[] {
   return group?.dm ? [] : (group?.tasks ?? []);
@@ -61,4 +62,22 @@ export function markGroupThreadUnreadAfterTurn(store: Pick<Store, "patchGroup" |
   store.patchGroup(groupId, { busyBotId });
   store.markGroupThreadUnread(groupId, threadId, true);
   settleRoomThreadClose(store, groupId, threadId);
+}
+
+export function applyGroupTaskPatch(task: GroupTask, patch: GroupTaskPatch): void {
+  if (patch.title !== undefined) task.title = patch.title.trim().slice(0, 80) || UNTITLED_TASK;
+  if (patch.nextCwd !== undefined) task.nextCwd = patch.nextCwd;
+  if (task.conversationMove) {
+    if (patch.followRoomRules !== undefined) task.conversationMove.followRoomRules = patch.followRoomRules;
+    if (patch.sharePrivateHistory !== undefined) task.conversationMove.sharePrivateHistory = patch.sharePrivateHistory;
+  }
+  if (patch.modelSelection === null) delete task.modelSelection;
+  else if (patch.modelSelection) task.modelSelection = { ...patch.modelSelection };
+  if (patch.surface === null) delete task.surface;
+  else if (patch.surface) task.surface = patch.surface;
+  if (patch.remoteDesktopId === null) delete task.remoteDesktopId;
+  else if (patch.remoteDesktopId) task.remoteDesktopId = patch.remoteDesktopId;
+  if (patch.pinned) task.pinned = true; else if (patch.pinned === false) delete task.pinned; if (patch.activity) task.activity = patch.activity; else if (patch.activity === null) delete task.activity;
+  for (const key of ["turnTimeoutMinutes", "archivedAt"] as const) if (patch[key] === null) delete task[key]; else if (patch[key] !== undefined) task[key] = patch[key];
+  if (patch.closed) Object.assign(task, { closedAt: patch.closed.at, closedBy: structuredClone(patch.closed.by) }); else if (patch.closed === null) { delete task.closedAt; delete task.closedBy; }
 }

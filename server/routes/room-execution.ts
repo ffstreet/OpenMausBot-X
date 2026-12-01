@@ -15,6 +15,8 @@ interface RoomExecutionRouteDeps {
   checkedModel(raw: unknown): { ok: true; selection: ModelSelection } | ({ ok: false; status: number } & ServerErrorBody);
   placeRefusal(surface: Surface): string | undefined;
   hasRemoteDesktop(id: string): boolean;
+  busy(threadId: string): boolean;
+  clearRoomSessions(threadId: string): void;
 }
 
 export function createRoomExecutionRoutes(deps: RoomExecutionRouteDeps): RouteHandler {
@@ -32,10 +34,18 @@ export function createRoomExecutionRoutes(deps: RoomExecutionRouteDeps): RouteHa
     const body = await readBody(req);
     if (deps.store.groupTopicPause(groupId, threadId) === "deleted") return json(res, 409, { error: "This conversation is read-only." });
     if (!body || typeof body !== "object" || Array.isArray(body) ||
-      Object.keys(body).some((key) => !["surface", "remoteDesktopId", "modelSelection"].includes(key))) {
+      Object.keys(body).some((key) => !["surface", "remoteDesktopId", "modelSelection", "followRoomRules", "sharePrivateHistory"].includes(key))) {
       return json(res, 400, { error: "Send a room topic computer or model setting." });
     }
     const patch: RoomExecutionPatch = {};
+    const move = deps.store.groupTaskByThread(groupId, threadId)?.conversationMove;
+    for (const key of ["followRoomRules", "sharePrivateHistory"] as const) {
+      if (body[key] === undefined) continue;
+      if (!move || typeof body[key] !== "boolean") return json(res, 400, { error: "Choose a setting for a moved room topic." });
+      patch[key] = body[key];
+    }
+    const historyChanged = patch.sharePrivateHistory !== undefined && patch.sharePrivateHistory !== Boolean(move?.sharePrivateHistory);
+    if (historyChanged && deps.busy(threadId)) return json(res, 409, { error: "Wait until the conversation is idle before changing history sharing." });
     if (body.surface !== undefined || body.remoteDesktopId !== undefined) {
       const checked = checkedConversationSurface(body, deps.hasRemoteDesktop);
       if (!checked.ok) return json(res, 400, { error: checked.error });
@@ -57,6 +67,7 @@ export function createRoomExecutionRoutes(deps: RoomExecutionRouteDeps): RouteHa
     if (!Object.keys(patch).length) return json(res, 400, { error: "Choose a computer or model for the room topic." });
     const task = deps.store.patchGroupTask(groupId, threadId, patch);
     if (!task) return json(res, 404, { error: "no such room topic" });
+    if (historyChanged) deps.clearRoomSessions(threadId);
     return json(res, 200, { task } satisfies RoomTaskUpdateResponse);
   };
 }

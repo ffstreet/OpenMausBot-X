@@ -1,6 +1,6 @@
 import { isMentionBoundary, isMentionNameContinuation } from "../shared/mention-boundary.ts";
 import { resolveMentions } from "../shared/room-mentions.ts";
-import type { GroupDefaultResponder } from "../shared/wire.ts";
+import type { ConversationMove, GroupDefaultResponder } from "../shared/wire.ts";
 
 export function roomTurnMembers<Member extends { id: string; hidden?: boolean; home?: { gone?: unknown } }>(
   members: readonly Member[],
@@ -57,13 +57,7 @@ export function normalizeGroupDefaultResponder(
   return { kind: "member", botId: memberIds[0] };
 }
 
-export function roomResponders<T extends { id: string; name: string; hidden?: boolean }>(
-  text: string,
-  members: T[],
-  defaultResponder: GroupDefaultResponder,
-  picked: readonly string[] = [],
-): T[] {
-  const available = members.filter((member) => !member.hidden);
+export function everyoneMentioned(text: string): boolean {
   const everyone = "everyone";
   for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
     const candidate = text.slice(at + 1, at + 1 + everyone.length);
@@ -72,9 +66,20 @@ export function roomResponders<T extends { id: string; name: string; hidden?: bo
       candidate.toLocaleLowerCase() === everyone &&
       !isMentionNameContinuation(text.slice(at + 1 + everyone.length))
     ) {
-      return available;
+      return true;
     }
   }
+  return false;
+}
+
+export function roomResponders<T extends { id: string; name: string; hidden?: boolean }>(
+  text: string,
+  members: T[],
+  defaultResponder: GroupDefaultResponder,
+  picked: readonly string[] = [],
+): T[] {
+  const available = members.filter((member) => !member.hidden);
+  if (everyoneMentioned(text)) return available;
   const { bots, ambiguous } = resolveMentions(text, available, picked);
   const mentioned = bots.filter((bot) => !ambiguous.some((sharing) => sharing.includes(bot)));
   if (mentioned.length) return mentioned;
@@ -88,4 +93,24 @@ export function roomResponders<T extends { id: string; name: string; hidden?: bo
     return fallback ? [fallback] : [];
   }
   return [];
+}
+
+type RoutingMember = { id: string; name: string; hidden?: boolean };
+
+export function movedRoomRouting<T extends RoutingMember>(
+  move: ConversationMove | undefined, groupDefault: GroupDefaultResponder,
+  text: string, members: T[], routable: T[], known: RoutingMember[], picks?: string[],
+) {
+  const defaultResponder = move && !move.followRoomRules ? { kind: "member" as const, botId: move.botId } : groupDefault;
+  if (!move) return { defaultResponder, responders: undefined, unavailable: [] };
+  if (everyoneMentioned(text)) return { defaultResponder, responders: routable, unavailable: [] };
+  const memberNames = new Set(members.map(({ name }) => name.toLowerCase()));
+  const peers = [...members, ...known.filter(({ name }) => !memberNames.has(name.toLowerCase()))];
+  const { bots, ambiguous } = resolveMentions(text, peers.map(({ id, name }) => ({ id, name })), picks);
+  if (!bots.length) return { defaultResponder, responders: undefined, unavailable: [] };
+  const named = bots.filter((bot) => !ambiguous.some((sameName) => sameName.includes(bot)));
+  const availableIds = new Set(routable.map(({ id }) => id));
+  const responders = named.flatMap(({ id }) => routable.filter((member) => member.id === id));
+  const unavailable = named.filter(({ id }) => !availableIds.has(id) && !members.some((member) => member.id === id && member.hidden));
+  return { defaultResponder, responders, unavailable };
 }

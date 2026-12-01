@@ -1,3 +1,4 @@
+import { roomModelMessages } from "../room-model-context.ts";
 import { isStoppedTurnName } from "../../shared/client-cancel.ts";
 import { latestStoppedTurn } from "../../shared/stopped-continuation.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -130,7 +131,7 @@ export function continuationPrompt(request: Message, messages: readonly Message[
 }
 
 export function createStoppedContinuationRoute(deps: {
-  store: Pick<Store, "activePath" | "messagesFor" | "patchMessage" | "groupByThread" | "groupTaskByThread" | "projectBotForTask" | "taskByThread" | "botByThread" | "bot">;
+  store: Pick<Store, "activePath" | "messagesFor" | "patchMessage" | "groupByThread" | "groupTaskByThread" | "groupTopicPause" | "projectBotForTask" | "taskByThread" | "botByThread" | "bot">;
   visible(auth: RequestAuth, threadId: string): boolean;
   authorize(auth: RequestAuth, threadId: string, request: Message): string | null;
   busy(threadId: string): boolean;
@@ -164,7 +165,8 @@ export function createStoppedContinuationRoute(deps: {
     const { botId, cwd } = checkpoint;
     const group = store.groupByThread(threadId);
     const roomTask = group ? store.groupTaskByThread(group.id, threadId) : null;
-    const bound = group ? roomTask?.conversationMove?.botId : store.botByThread(threadId)?.id;
+    if (group && store.groupTopicPause(group.id, threadId)) return conflict("the original bot is unavailable in this conversation");
+    const bound = group ? undefined : store.botByThread(threadId)?.id;
     if (bound && bound !== botId) {
       return json(res, 409, { ...userError("serverError.chat.stoppedTurnBotChanged"), code: "stopped_turn_bot_changed" });
     }
@@ -187,7 +189,9 @@ export function createStoppedContinuationRoute(deps: {
     if (folder && !folder.ok) return conflict(folder.error);
     if (cwd && !deps.modelWorksInFolder(execution?.modelSelection ?? bot.modelSelection)) return conflict("the stopped turn's model cannot work in this turn's folder");
 
-    const prompt = continuationPrompt(request, messages, stop);
+    const shared = roomModelMessages(messages, roomTask?.conversationMove, botId);
+    if (!shared.includes(request)) return conflict("this stopped turn's request is no longer shared here");
+    const prompt = continuationPrompt(request, shared, stop);
     store.patchMessage(threadId, stopId, { canContinue: false });
     try {
       if (group) deps.runRoom(group, checkpoint, prompt, auth);

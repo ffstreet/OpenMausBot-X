@@ -9,3 +9,12 @@ export function patchGroupTask(state: AppState, groupId: string, threadId: strin
     }),
   };
 }
+
+export function patchRoomExecution(state: AppState, groupId: string, task: GroupTask): AppState {
+  const current = state.groups.find((group) => group.id === groupId)?.tasks?.find((item) => item.threadId === task.threadId);
+  const move = task.conversationMove;
+  return patchGroupTask(state, groupId, task.threadId, {
+    surface: task.surface, modelSelection: task.modelSelection, remoteDesktopId: task.remoteDesktopId,
+    ...(move ? { conversationMove: { ...move, paused: current?.conversationMove?.paused } } : {}),
+  });
+}

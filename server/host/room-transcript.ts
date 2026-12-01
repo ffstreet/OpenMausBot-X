@@ -1,3 +1,5 @@
+import type { ConversationMove } from "../../shared/wire.ts";
+import { roomModelMessages } from "../room-model-context.ts";
 import { DRAIN_COALESCE_MAX_ITEMS } from "../admission.ts";
 import { digestPromptLine } from "../digest.ts";
 import { escapeNotes, peerProvenanceNote, webhookPostNote } from "../peer-provenance.ts";
@@ -28,18 +30,20 @@ export function isRoomContextMessage(m: Pick<Message, "kind" | "text" | "digest"
 
 export interface RoomTranscriptDeps {
   store: Pick<Store, "messagesFor" | "activePath">;
+  moveForThread?(threadId: string): ConversationMove | undefined;
   teammateReportContext(requestId: string, readerBotId?: string): string;
 }
 
-export function createRoomTranscript({ store, teammateReportContext }: RoomTranscriptDeps) {
+export function createRoomTranscript({ store, moveForThread, teammateReportContext }: RoomTranscriptDeps) {
   function window(
     threadId: string,
     userName: PersonName,
     textOverrides?: ReadonlyArray<{ messageId: string; text: string }>,
     readerBotId?: string,
   ): RoomWindow {
-    const messages = store.activePath(threadId);
-    const messagesById = new Map(store.messagesFor(threadId).map((message) => [message.id, message]));
+    const move = moveForThread?.(threadId);
+    const messages = roomModelMessages(store.activePath(threadId), move, readerBotId);
+    const messagesById = new Map(roomModelMessages(store.messagesFor(threadId), move, readerBotId).map((message) => [message.id, message]));
     const overrides = new Map(textOverrides?.map((override) => [override.messageId, override.text]));
     const narration = roomTurnNarrationIds(messages);
     const context = messages.filter(isRoomContextMessage);
@@ -76,4 +80,24 @@ export function createRoomTranscript({ store, teammateReportContext }: RoomTrans
   }
 
   return { window };
+}
+
+export function heldReplayFor(store: Pick<Store, "group" | "messagesFor">, groupId: string, threadId: string, botId: string, userName: PersonName, roomContext: string, move?: ConversationMove): { block: string; messageIds: string[] } {
+  const entries = (store.group(groupId)?.heldMessages?.[botId] ?? []).filter((entry) => entry.threadId === threadId);
+  if (!entries.length) return { block: "", messageIds: [] };
+  const messages = roomModelMessages(store.messagesFor(threadId), move, botId);
+  const byId = new Map(messages.map((message) => [message.id, message]));
+  const lines = entries.flatMap((entry) => {
+    const message = byId.get(entry.messageId);
+    if (!message?.text) return [];
+    const speaker = message.role === "user" ? speakerOf(userName, message) : message.from ? peerName(message.from.name) : "Bot";
+    const heldNote = lineNote(message, { shared: false, name: () => speaker }), line = `${heldNote ? `${heldNote}\n` : ""}${speaker}: ${escapeNotes(transcriptText(message, byId, userName)).slice(0, 1_000)}`;
+    return roomContext.includes(line) ? [`${speaker}: (in the conversation above) ${escapeNotes(message.text).slice(0, 120)}`] : [line];
+  });
+  return {
+    block: lines.length
+      ? `\n\nYou were stopped (held) in this room and have just been brought back. While you were held, these messages were addressed to you:\n${lines.join("\n")}`
+      : "",
+    messageIds: entries.map((entry) => entry.messageId),
+  };
 }
