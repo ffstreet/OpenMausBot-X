@@ -849,6 +849,8 @@ export interface WireGroup {
   name: string;
   memberIds: string[];
   defaultResponder: GroupDefaultResponder;
+  /** The room's own approval level: every bot that answers in this topic runs at it. Absent: each member keeps its own. */
+  approvalMode?: ApprovalMode;
   /** The room's shared instructions. */
   bulletin: string;
   /** Short one-line description shown under the room name; distinct from
