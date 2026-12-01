@@ -17,6 +17,9 @@ it.skipIf(process.platform === "win32")("continues one stopped private or room t
     "Resume the stopped turn below": [
       { name: "Bash", input: { command: "printf 'resumed\\n' >> remaining.log" } },
     ],
+    "Hold the companion turn": [
+      { name: "Bash", hold: true, input: { command: "hold only the companion" }, output: "held" },
+    ],
     "Start the stoppable": [
       { name: "Bash", input: { command: "printf 'once\\n' >> completed.log && printf 'operation receipt'" } },
       { name: "Bash", hold: true, input: { command: "never run the held command" }, output: "held" },
@@ -44,6 +47,7 @@ it.skipIf(process.platform === "win32")("continues one stopped private or room t
   const enginePrompts = () => readFileSync(prompts, "utf8").trim().split("\n");
   const botFrom = async (name: string) => (await runControlOmb(["new-bot", "--name", name, "--url", url]) as { bot: WireBot }).bot;
   try {
+    await api("PUT", "/api/config", { threads: { maxConcurrentPerBot: 2 } });
     const originalBot = await botFrom("Original speaker");
     const replacementBot = await botFrom("Replacement speaker");
     const { task: direct } = await api<{ task: WireTask }>("POST", `/api/bots/${originalBot.id}/tasks`, { title: "Stop and continue", cwd: previous }, 201);
@@ -52,10 +56,16 @@ it.skipIf(process.platform === "win32")("continues one stopped private or room t
       action: "complete", cwd: previous, bulletin: "", defaultResponder: { kind: "member", botId: originalBot.id },
     });
 
-    for (const chat of [
-      { kind: "bot" as const, ownerId: originalBot.id, threadId: direct.threadId, base: `/api/bots/${originalBot.id}` },
-      { kind: "channel" as const, ownerId: group.id, threadId: group.threadId, base: `/api/groups/${group.id}` },
-    ]) {
+    const { task: companionDirect } = await api<{ task: WireTask }>(
+      "POST", `/api/bots/${originalBot.id}/tasks`, { title: "Companion private turn", cwd: next }, 201,
+    );
+    const { task: companionRoom } = await api<{ task: { threadId: string } }>(
+      "POST", `/api/groups/${group.id}/tasks`, { title: "Companion room turn", activate: false }, 201,
+    );
+    const directChat = { kind: "bot" as const, ownerId: originalBot.id, threadId: direct.threadId, base: `/api/bots/${originalBot.id}` };
+    const roomChat = { kind: "channel" as const, ownerId: group.id, threadId: group.threadId, base: `/api/groups/${group.id}` };
+
+    for (const chat of [directChat, roomChat]) {
       const { kind, ownerId, threadId, base } = chat;
       const history = async () => (await api<{ messages: WireMessage[] }>("GET", `/api/threads/${threadId}/messages?limit=75`)).messages;
       const completeFile = join(previous, "completed.log");
@@ -83,6 +93,19 @@ it.skipIf(process.platform === "win32")("continues one stopped private or room t
       const resume = () => fetch(`${url}/api/threads/${threadId}/messages/${stopped!.id}/continue`, {
         method: "POST", headers: { origin: url }, signal: AbortSignal.timeout(20_000),
       });
+      const companion = kind === "bot"
+        ? { ...roomChat, threadId: companionRoom.threadId }
+        : { ...directChat, threadId: companionDirect.threadId };
+      await api("POST", `${companion.base}/messages`, { threadId: companion.threadId, text: "Hold the companion turn" }, 202);
+      const companionHistory = () => api<{ messages: WireMessage[] }>("GET", `/api/threads/${companion.threadId}/messages?limit=50`);
+      await expect.poll(async () => (await companionHistory()).messages.some(
+        (line) => line.tool?.input?.includes("hold only the companion"),
+      ), { timeout: 20_000 }).toBe(true);
+      await api("PUT", "/api/config", { threads: { maxConcurrentPerBot: 1 } });
+      expect((await resume()).status).toBe(409);
+      expect((await history()).find((line) => line.id === stopped!.id)?.canContinue).toBe(true);
+      await api("PUT", "/api/config", { threads: { maxConcurrentPerBot: 2 } });
+
       const duplicateClicks = await Promise.all([resume(), resume()]);
       expect(duplicateClicks.map((response) => response.status).sort()).toEqual([200, 202]);
       expect((await Promise.all(duplicateClicks.map((response) => response.json() as Promise<{ outcome: string }>))).map((result) => result.outcome).sort())
@@ -112,6 +135,8 @@ it.skipIf(process.platform === "win32")("continues one stopped private or room t
       expect(continuation[0]).toContain("Partial report before the stop");
       expect(continuation[0]).toContain("Never repeat completed actions");
 
+      await api("POST", `${companion.base}/interrupt`, { threadId: companion.threadId });
+      expect(await wait(companion.kind, companion.ownerId, companion.threadId)).toMatchObject({ status: "settled" });
       writeFileSync(calls, JSON.stringify({}));
       await api("POST", `${base}/messages`, { threadId, text: `Run a new ${kind} request` }, 202);
       expect(await wait(kind, ownerId, threadId)).toMatchObject({ status: "settled" });

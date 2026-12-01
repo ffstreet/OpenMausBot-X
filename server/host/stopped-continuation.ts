@@ -113,6 +113,7 @@ export function createStoppedContinuationRoute(deps: {
   busy(threadId: string): boolean;
   threadBusy(botId: string, threadId: string): boolean;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
+  roomMemberCanStart(botId: string, threadId: string): boolean;
   botHeld(botId: string): boolean;
   roomHeld(group: GroupRecord, botId: string): boolean;
   modelWorksInFolder(selection: ModelSelection): boolean;
@@ -147,7 +148,7 @@ export function createStoppedContinuationRoute(deps: {
     if (roomTask?.closedAt !== undefined || (roomTask ?? store.taskByThread(botId, threadId))?.archivedAt !== undefined) {
       return conflict("open this conversation before continuing its stopped turn");
     }
-    if (deps.busy(threadId) || (group ? deps.groupThreadIsWorking(group.id, threadId) || bot.busy : deps.threadBusy(botId, threadId))) {
+    if (deps.busy(threadId) || (group ? deps.groupThreadIsWorking(group.id, threadId) || !deps.roomMemberCanStart(botId, threadId) : deps.threadBusy(botId, threadId))) {
       return conflict("wait for the current work to finish before continuing");
     }
     if (deps.botHeld(botId) || (group && deps.roomHeld(group, botId))) return conflict("take the bot off hold before continuing");
@@ -172,6 +173,6 @@ export function createStoppedContinuationRoute(deps: {
 export function stoppedDirectOptions(checkpoint: StoppedContinuation, request: Message, trigger: UsageTrigger) {
   return {
     threadId: checkpoint.threadId, requestMessageId: request.id, dataContext: request.dataContext,
-    cardContinuation: true, continuesRun: true, stoppedContinuation: checkpoint, trigger,
+    cardContinuation: true, continuesRun: true, allowRoomTurnElsewhere: true, stoppedContinuation: checkpoint, trigger,
   };
 }

@@ -7466,7 +7466,8 @@ async function beginTurn(
   if (roomTurnHolds(activeGroupTurnForBot(botId), threadId, opts?.allowRoomTurnElsewhere === true)) {
     throw Object.assign(new Error("the bot is already working in a channel — wait for it to finish"), { status: 409, code: "thread_busy" });
   }
-  if (botAtThreadCapacity(botId, threadId, Boolean(opts?.coordination || opts?.peerAsk || opts?.commsDepth || opts?.cardContinuation || opts?.computerSelectionContinuation))) {
+  const internalContinuation = opts?.cardContinuation && !opts.stoppedContinuation;
+  if (botAtThreadCapacity(botId, threadId, Boolean(opts?.coordination || opts?.peerAsk || opts?.commsDepth || internalContinuation || opts?.computerSelectionContinuation))) {
     throw Object.assign(new Error(botThreadLimitText(cfg, botThreadsHost(cloudPlanTier.starter()))), { status: 409, code: "thread_limit" });
   }
   // Revoke what a previous turn left behind before minting this turn's integrations.
@@ -12054,7 +12055,7 @@ ROUTES.push(createStoppedContinuationRoute({
   authorize: (auth, threadId, request) => (runOwners.shared(threadId) ? null : cloudThreadRefusal(auth, threadId)) ??
     cloudGuestSendRefusal(auth, threadId) ?? runOwners.retryRefusal(threadId, request.sender, runActor(auth)),
   busy: (threadId) => settlingTurns.has(threadId) || phoneSecretSubmissions.hasThread(threadId),
-  threadBusy, groupThreadIsWorking, botHeld: (id) => botHolds.held(id), roomHeld,
+  threadBusy, groupThreadIsWorking, roomMemberCanStart, botHeld: (id) => botHolds.held(id), roomHeld,
   modelWorksInFolder: (selection) => { const instance = registry.get(selection.instanceId); return !instance || supportsWorkspaceFiles(instance.driverKind); },
   runRoom: (group, checkpoint, prompt, auth) => startStoppedRoomTurn(group, checkpoint, prompt, usageTriggerFor(auth)),
   runDirect: (checkpoint, request, prompt, auth) => startTurn(checkpoint.botId, prompt, stoppedDirectOptions(checkpoint, request, usageTriggerFor(auth))),
