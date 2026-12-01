@@ -15,6 +15,7 @@ export interface UpdateChannelStatus {
   latest?: string;
   available: boolean;
   releaseUrl?: string;
+  desktopDownloadUrl?: string;
   publishedAt?: string;
   error?: string;
 }
@@ -28,6 +29,7 @@ export interface ServerUpdateCheck {
   latest?: string;
   available: boolean;
   releaseUrl?: string;
+  desktopDownloadUrl?: string;
   command?: string;
   restart?: boolean;
   channels?: UpdateChannelStatus[];

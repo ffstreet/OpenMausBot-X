@@ -223,3 +223,36 @@ notarize with the local keychain profile (`xcrun notarytool submit …
 to both repositories, publish and verify the canonical release before the
 legacy mirror, and always verify the published bytes against the published feed
 by downloading them back.
+
+## OpenMausBot-X desktop updates
+
+Use one pinned `main-x` release commit for the Windows x64 installer, both Mac
+ZIPs and the Linux x86_64 server archive. Use the `vX.Y.Z-xN` tag and upload
+each installer with its SHA-256 sidecar. The desktop updater selects published
+stable fork tags by numeric delivery number and uses that tag's platform
+manifest. GitHub prereleases remain available for manual download.
+
+Use **Package Windows** and take the NSIS installer, its blockmap and
+`latest.yml` from the same run. On each native Mac, prepare the release
+resources for that architecture, then run
+`node scripts/package-fork-mac.mjs <electron-dist> <output-directory>` with
+the Monterey-compatible Electron distribution and the same Developer ID
+Application signing identity on both hosts. Configure the electron-builder
+notarization credentials on the build hosts. The command verifies the
+Developer ID signature and stapled notarization ticket.
+
+Place the final Intel and ARM ZIPs and the Windows files in the release
+staging directory. Run the following before uploading the draft.
+
+```sh
+node scripts/verify-fork-update-artifacts.mjs mac <asset-directory> X.Y.Z-xN
+node scripts/verify-fork-update-artifacts.mjs release <asset-directory> X.Y.Z-xN
+```
+
+The first command creates one `latest-mac.yml` from the exact two ZIPs to
+upload. The second verifies both manifests against the final file names,
+sizes and SHA-512 hashes. Sign and notarize the Mac ZIP contents before
+generating the manifest. Existing ad hoc Mac builds and Windows builds on the
+old fork updater need one manual upgrade to enter the signed or corrected
+update path. Confirm check, download, installation and reopening from an
+older signed Mac build and an older Windows build with the corrected updater.

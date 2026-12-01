@@ -12554,6 +12554,21 @@ var require_GitHubProvider = __commonJS({
       async getLatestVersion() {
         var _a, _b, _c, _d, _e;
         const cancellationToken = new builder_util_runtime_1.CancellationToken();
+        const fork = require("../fork-update-feed.cjs");
+        const channel = this.getDefaultChannelName();
+        if (fork.usesForkFeed(this.options, channel)) {
+          const manifest = (0, util_1.getChannelFilename)(channel);
+          const releasesUrl = new URL(`https://api.github.com/repos/${this.options.owner}/${this.options.repo}/releases?per_page=20`);
+          const data = await this.httpRequest(releasesUrl, { Accept: "application/vnd.github+json" }, cancellationToken);
+          const release = fork.stableForkRelease(JSON.parse(data), manifest, semver.compare);
+          if (!release) throw new Error(`No stable fork release contains ${manifest}`);
+          const tag = release.tag_name;
+          const url = new URL(this.getBaseDownloadPath(tag, manifest), this.baseUrl);
+          const raw = await this.httpRequest(url, null, cancellationToken);
+          const info = (0, Provider_12.parseUpdateInfo)(raw, manifest, url.href);
+          fork.verifyForkUpdateInfo(info, release, channel);
+          return { releaseName: release.name, releaseNotes: release.body, ...info, tag, [fork.FORK_RELEASE]: true };
+        }
         const feedXml = await this.httpRequest((0, util_1.newUrlFromBase)(`${this.basePath}.atom`, this.baseUrl), {
           accept: "application/xml, application/atom+xml, text/xml, */*"
         }, cancellationToken);
@@ -14310,11 +14325,13 @@ var require_AppUpdater = __commonJS({
         return headers;
       }
       async isUpdateAvailable(updateInfo) {
-        const latestVersion = (0, semver_1.parse)(updateInfo.version);
+        const fork = require("../fork-update-feed.cjs");
+        const normalize = updateInfo[fork.FORK_RELEASE] === true ? fork.normalizeForkVersion : (version) => version;
+        const latestVersion = (0, semver_1.parse)(normalize(updateInfo.version));
         if (latestVersion == null) {
           throw (0, builder_util_runtime_1.newError)(`This file could not be downloaded, or the latest version (from update server) does not have a valid semver version: "${updateInfo.version}"`, "ERR_UPDATER_INVALID_VERSION");
         }
-        const currentVersion = this.currentVersion;
+        const currentVersion = normalize(this.currentVersion.version);
         if ((0, semver_1.eq)(latestVersion, currentVersion)) {
           return false;
         }

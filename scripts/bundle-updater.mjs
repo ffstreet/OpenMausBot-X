@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join, sep } from "node:path";
 
 import { patchAppImageUpdater } from "./patch-appimage-updater.mjs";
+import { patchForkUpdater } from "./patch-fork-updater.mjs";
 import { patchMacUpdater } from "./patch-mac-updater.mjs";
 import { patchOrganizationUpdater } from "./patch-organization-updater.mjs";
 
@@ -32,5 +33,5 @@ await build({
 
 // Throws when upstream's shape moved, so a bundle that would silently break
 // AppImage launchers never reaches a release.
-await writeFile(outfile, patchOrganizationUpdater(patchMacUpdater(patchAppImageUpdater(await readFile(outfile, "utf8")))));
-console.log("patched AppImage replacement, native Mac staging readiness and one-shot organisation relaunch");
+await writeFile(outfile, patchForkUpdater(patchOrganizationUpdater(patchMacUpdater(patchAppImageUpdater(await readFile(outfile, "utf8"))))));
+console.log("patched AppImage replacement, native Mac staging readiness, one-shot organisation relaunch, and fork release selection");

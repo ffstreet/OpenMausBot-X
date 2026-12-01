@@ -98,18 +98,7 @@ jobs:
             "$res/cloudflared/cloudflared.exe" version | grep -Fq "cloudflared version 2026.10.3 " || {
               echo "::error::packaged cloudflared has the wrong version"; fail=1; }
           fi
-          [ -f "$res/app-update.yml" ] || { echo "::error::missing $res/app-update.yml"; fail=1; }
-          if [ -f "$res/app-update.yml" ]; then
-            grep -Eq '^owner: ffstreet[[:space:]]*$' "$res/app-update.yml" &&
-            grep -Eq '^repo: OpenMausBot-x[[:space:]]*$' "$res/app-update.yml" || {
-              echo "::error::app-update.yml does not point at ffstreet/OpenMausBot-x"; fail=1; }
-            # while the build is unsigned, a publisherName makes
-            # electron-updater reject every update as untrusted
-            if grep -q "publisherName" "$res/app-update.yml"; then
-              echo "::error::app-update.yml carries publisherName on an unsigned build"; fail=1
-            fi
-          fi
-          echo "--- app-update.yml ---"; cat "$res/app-update.yml" 2>/dev/null || true
+          node scripts/verify-fork-update-artifacts.mjs windows release "$(node -p 'require("./package.json").version')" "$res" || fail=1
           exit $fail
 
       # index.js EXISTING is not the same as index.js RUNNING. 0.1.24 shipped a

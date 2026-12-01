@@ -168,6 +168,7 @@ export interface UpdateChannelStatus {
   latest?: string;
   available: boolean;
   releaseUrl?: string;
+  desktopDownloadUrl?: string;
   publishedAt?: string;
   error?: string;
 }
@@ -182,13 +183,25 @@ export interface UpdateCheck {
   latest?: string;
   available: boolean;
   releaseUrl?: string;
+  desktopDownloadUrl?: string;
   command?: string;
   restart?: boolean;
   /** Per-channel status when checking multiple channels (or explicitly configured sources). */
   channels?: UpdateChannelStatus[];
 }
 
-type Found = { version: string; releaseUrl?: string; publishedAt?: string };
+type Found = { version: string; releaseUrl?: string; desktopDownloadUrl?: string; publishedAt?: string };
+
+function forkDesktopDownload(repo: string, tag: string, version: string, assets: unknown): string | undefined {
+  if (repo.toLowerCase() !== DEFAULT_FORK_REPO.toLowerCase() || !Array.isArray(assets)) return;
+  const names: Partial<Record<NodeJS.Platform, string>> = process.arch === "x64"
+    ? { darwin: `OpenMausBot-X-${version}-macOS12-Intel.zip`, win32: `OpenMausBot-${version}-setup.exe` }
+    : process.arch === "arm64" ? { darwin: `OpenMausBot-X-${version}-macOS-arm64.zip` } : {};
+  const name = names[process.platform];
+  if (name && assets.some((asset) => asset?.name === name && asset.state === "uploaded" && asset.size > 0)) {
+    return `https://github.com/${DEFAULT_FORK_REPO}/releases/download/${encodeURIComponent(tag)}/${name}`;
+  }
+}
 
 /** One cached lookup an hour, shared by every caller. */
 export function createUpdateChecker(options: {
@@ -278,14 +291,17 @@ export function createUpdateChecker(options: {
     let best: Found | null = null;
     for (const item of releases) {
       if (!item || typeof item !== "object") continue;
-      const release = item as { tag_name?: unknown; html_url?: unknown; draft?: unknown; prerelease?: unknown; published_at?: unknown };
+      const release = item as { tag_name?: unknown; html_url?: unknown; draft?: unknown; prerelease?: unknown; published_at?: unknown; assets?: unknown };
       if (release.draft === true) continue;
       if (!includeForkPrerelease && release.prerelease === true) continue;
       if (typeof release.tag_name !== "string") continue;
       const version = release.tag_name.replace(/^v/, "").trim();
       if (!parseVersion(version)) continue;
+      const desktopDownloadUrl = options.install === "desktop"
+        ? forkDesktopDownload(forkRepo, release.tag_name, version, release.assets) : undefined;
       const candidate: Found = {
         version,
+        ...(desktopDownloadUrl ? { desktopDownloadUrl } : {}),
         ...(typeof release.html_url === "string" ? { releaseUrl: release.html_url } : {}),
         ...(typeof release.published_at === "string" ? { publishedAt: release.published_at } : {}),
       };
@@ -309,6 +325,7 @@ export function createUpdateChecker(options: {
       latest: best.version,
       available: isNewerVersion(best.version, options.current),
       ...(best.releaseUrl ? { releaseUrl: best.releaseUrl } : {}),
+      ...(best.desktopDownloadUrl ? { desktopDownloadUrl: best.desktopDownloadUrl } : {}),
       ...(best.publishedAt ? { publishedAt: best.publishedAt } : {}),
     };
   }
@@ -379,6 +396,7 @@ export function createUpdateChecker(options: {
       ...(primary.latest ? { latest: primary.latest } : {}),
       available: channels.some((item) => item.available),
       ...(primary.releaseUrl ? { releaseUrl: primary.releaseUrl } : {}),
+      ...(primary.desktopDownloadUrl ? { desktopDownloadUrl: primary.desktopDownloadUrl } : {}),
       ...cmd,
       channels,
     };

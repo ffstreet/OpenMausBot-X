@@ -21,6 +21,11 @@ export function UpdateChannelRows({ channels }: { channels?: UpdateChannelStatus
           title={updateChannelTitle(channel.id)}
           subtitle={`${channel.repo} · ${updateChannelStatusText(channel)}`}
         >
+          {channel.available && channel.desktopDownloadUrl ? (
+            <button type="button" className="ui-button" onClick={() => openExternalLink(channel.desktopDownloadUrl!)}>
+              {t("attach.download")}
+            </button>
+          ) : null}
           {channel.releaseUrl ? (
             <button type="button" className="ui-button" onClick={() => openExternalLink(channel.releaseUrl!)}>
               {t("settings.simple.updates.seeRelease")}

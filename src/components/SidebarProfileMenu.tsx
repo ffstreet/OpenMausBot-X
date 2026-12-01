@@ -170,7 +170,11 @@ export function simpleUpdateTop(entry: Pick<UpdateEntry, "phase" | "source" | "i
     if (entry.phase === "error") return { label: t("sidebar.update.failedShort"), action: t("sidebar.update.retryAction") };
   }
   if (entry?.source === "server") {
-    if (entry.phase === "available") return { label: ready(), action: t(entry.installMode === "manual" ? "settings.simple.updates.seeRelease" : "sidebar.update.installAction") };
+    if (entry.phase === "available") {
+      if (entry.installMode === "download") return { label: ready(), action: t("attach.download") };
+      const action = entry.installMode === "manual" ? "settings.simple.updates.seeRelease" : "sidebar.update.installAction";
+      return { label: ready(), action: t(action) };
+    }
     if (entry.phase === "reload") return { label: ready(), action: t("sidebar.update.restartAction") };
   }
   return null;
@@ -237,12 +241,13 @@ export function useServerUpdateItem(enabled: boolean): UpdateEntry | null {
   if (!enabled) return null;
   const manualDesktop = pageIsThisComputer();
   const row = serverUpdateRow(phase, check, appVersion(), otherServer);
+  const downloadUrl = manualDesktop && check?.install === "desktop" ? check.desktopDownloadUrl : undefined;
   return {
     phase,
     pending: false,
     label: row.label,
     source: "server",
-    installMode: manualDesktop && check?.install === "desktop" ? "manual" : undefined,
+    installMode: downloadUrl ? "download" : manualDesktop && check?.install === "desktop" ? "manual" : undefined,
     item: {
       key: "update",
       label: row.label,
@@ -253,7 +258,8 @@ export function useServerUpdateItem(enabled: boolean): UpdateEntry | null {
       attention: phase === "available" || phase === "reload" || phase === "error",
       attentionTone: phase === "error" ? "danger" : "accent",
       onSelect: () => {
-        if (phase === "available" && check?.releaseUrl) return void openExternalLink(check.releaseUrl);
+        const updateUrl = downloadUrl ?? check?.releaseUrl;
+        if (phase === "available" && updateUrl) return void openExternalLink(updateUrl);
         if (phase === "reload") return window.location.reload();
         setPhase("checking");
         void api<ServerUpdateCheck>(manualDesktop ? "/api/updates/check?fresh=1&channels=1" : "/api/updates/check?fresh=1", { timeoutMs: 20_000 })

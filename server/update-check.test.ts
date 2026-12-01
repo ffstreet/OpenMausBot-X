@@ -386,3 +386,31 @@ describe("server update check", () => {
     ]);
   });
 });
+
+it("links to the uploaded installer for this desktop architecture", async () => {
+  const version = "0.1.187-x6";
+  const name = `OpenMausBot-X-${version}-macOS12-Intel.zip`;
+  const platform = process.platform;
+  const arch = process.arch;
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  Object.defineProperty(process, "arch", { value: "x64" });
+  try {
+    const check = createUpdateChecker({
+      current: "0.1.187-x5",
+      install: "desktop",
+      sources: ["fork"],
+      fetch: async () => Response.json([{
+        tag_name: `v${version}`, draft: false, prerelease: false,
+        assets: [{ name, state: "uploaded", size: 123, browser_download_url: "https://example.org/other.zip" }],
+      }]),
+    });
+    const desktopDownloadUrl = `https://github.com/${DEFAULT_FORK_REPO}/releases/download/v${version}/${name}`;
+    expect(await check()).not.toHaveProperty("desktopDownloadUrl");
+    expect(await check({ includeDesktop: true })).toMatchObject({
+      available: true, desktopDownloadUrl, channels: [{ desktopDownloadUrl }],
+    });
+  } finally {
+    Object.defineProperty(process, "platform", { value: platform });
+    Object.defineProperty(process, "arch", { value: arch });
+  }
+});

@@ -1,0 +1,12 @@
+extends: ./electron-builder.yml
+appId: com.openmausbot.x.local
+productName: OpenMausBot X
+npmRebuild: false
+forceCodeSigning: true
+
+mac:
+  target: zip
+  artifactName: OpenMausBot-X-${version}-macOS-${arch}.zip
+  notarize: true
+  extendInfo:
+    LSMinimumSystemVersion: "12.0"
