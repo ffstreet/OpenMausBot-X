@@ -9736,7 +9736,8 @@ async function runClaimedGroupMemberTurn(
   const roomPlan = roomComputer.plan, roomTeamComputer = roomComputer.teamComputerId ? inherited : undefined;
   const roomCloudProvider = stoppedExecution?.cloudBackend ?? (!roomTeamComputer && readyBot.cloudBackend === "vps" ? "vps" : "box");
   if (roomPlan.computer === "cloud" && (computerProviderConfigTransitions.has(roomCloudProvider) || boatLifecycleBusyBots.has(readyBot.id))) {
-    throw new Error(`${readyBot.name}'s cloud computer is being changed. Try again shortly.`);
+    const key = computerProviderConfigTransitions.has(roomCloudProvider) ? "server.rooms.providerUpdating" : "server.rooms.cloudComputerChanging";
+    throw new Error(serverLine(threadLanguage(threadId), key, { bot: readyBot.name }));
   }
   if (roomPlan.pinned && (roomGuestConfined || roomLinkLimited)) throw new Error("This turn cannot use a room topic's explicitly selected computer.");
   const roomKind = roomTeamComputer ? "box" : roomPlan.computer === "local" ? "thisComputer" : roomPlan.computer === "vm" ? "localVm"

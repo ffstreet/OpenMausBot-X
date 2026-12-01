@@ -5519,7 +5519,7 @@
   "chat.move.noDestination": "No destination is available.",
   "chat.move.responder": "Reply bot: {name}",
   "chat.move.roomAccess": "People who can read {name} can see the full conversation and its attachments.",
-  "chat.move.privateAccess": "Workspace owners and admins can read this history and its attachments in the private chat with {name}.",
+  "chat.move.privateAccess": "Owners and admins can read this history and its attachments in the private chat with {name}.",
   "chat.move.personalAccess": "Only you can read this history and its attachments in your private chat with {name}.",
   "chat.move.confirm": "Move conversation",
   "chat.move.left": "{name} left the room. Move this conversation to a private chat to continue.",

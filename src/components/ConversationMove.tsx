@@ -7,6 +7,7 @@ import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { roomFeedShows, openFeedThread } from "@/lib/room-feed";
 import { useStoreRef } from "@/state/store-ref";
 import { api } from "@/state/store";
+import { Select } from "./Select";
 import type { SidebarMenuItem } from "./SidebarPopoverMenu";
 
 export function useConversationMove(owner: { id: string; threadId: string } | undefined, fromRoom: boolean) {
@@ -24,6 +25,7 @@ export function useConversationMove(owner: { id: string; threadId: string } | un
 function MovePanel({ threadId, label, onClose }: { threadId: string; label: string; onClose: () => void }) {
   const store = useStoreRef();
   const titleId = useId();
+  const destinationId = useId();
   const [preview, setPreview] = useState<ConversationMovePreview>();
   const [id, setId] = useState("");
   const [error, setError] = useState("");
@@ -83,14 +85,14 @@ function MovePanel({ threadId, label, onClose }: { threadId: string; label: stri
       </button>
     </div>
     {preview?.targets.length === 0 && <p className="text-ink-secondary">{t("chat.move.noDestination")}</p>}
-    {!!preview?.targets.length && <label className="flex flex-wrap items-center gap-2">
-      {t("chat.move.destination")}
-      <select className="min-w-0 rounded-md border border-hairline bg-control px-2 py-1" value={id} disabled={saving}
+    {!!preview?.targets.length && <div className="flex flex-wrap items-center gap-2">
+      <label htmlFor={destinationId}>{t("chat.move.destination")}</label>
+      <Select id={destinationId} size="sm" value={id} disabled={saving}
         onChange={(event) => { operation.current = undefined; setId(event.target.value); }}>
         {!id && <option value="">{t("chat.move.choose")}</option>}
         {preview.targets.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
-      </select>
-    </label>}
+      </Select>
+    </div>}
     {destination && responder && <p className="mt-2 space-y-1 text-ink-secondary">
       <span className="block">{t("chat.move.responder", { name: responder.name })}</span>
       <span className="block">{t(access, { name: destination.name })}</span>
