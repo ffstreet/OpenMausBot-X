@@ -149,13 +149,17 @@ it.skipIf(process.platform === "win32")("continues stopped turns after moving be
     await api("POST", resumeRoom, undefined, 202);
     await verifyDispatch(modelAlpha, 2, oldFolder);
     await finish(room, task.threadId);
-    await send(room, task.threadId, "@Beta Use the new room settings as Alpha");
+    await send(room, task.threadId, "@Beta Use your model in the new room folder");
+    await verifyDispatch(modelBeta, 3, newFolder);
+    await finish(room, task.threadId);
+    await api("PATCH", `${room}/tasks/${task.threadId}/execution`, { modelSelection: selection(override) });
+    await send(room, task.threadId, "@Beta Use the model selected for this topic");
     await verifyDispatch(override, 3, newFolder);
     await finish(room, task.threadId);
     const rejoined = await history(task.threadId);
-    expect(rejoined.filter((line) => line.role === "user")).toHaveLength(2);
+    expect(rejoined.filter((line) => line.role === "user")).toHaveLength(3);
     expect(rejoined.filter((line) => line.role === "bot" && line.kind === "text" && line.turnTerminal)
-      .map((line) => line.from?.botId)).toEqual([alpha, alpha]);
+      .map((line) => line.from?.botId)).toEqual([alpha, beta, beta]);
     await api("PATCH", direct, { computer: "remote", remoteDesktopId: left, modelSelection: selection(modelAlpha) });
 
     const { task: mismatch } = await api<{ task: WireTask }>("POST", `${room}/tasks`, { title: "Two responders" }, 201);
