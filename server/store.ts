@@ -122,7 +122,7 @@ const TASK_PATCH_FIELDS = [
 ] as const satisfies readonly (keyof TaskRecord)[];
 export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number]>>;
 
-export type GroupTaskPatch = Partial<Pick<GroupTaskRecord, "title" | "pinned" | "nextCwd">> & { turnTimeoutMinutes?: number | null; archivedAt?: number | null; activity?: "waiting-on-you" | null; closed?: { at: number; by: NonNullable<GroupTaskRecord["closedBy"]> } | null };
+export type GroupTaskPatch = import("../shared/wire.ts").RoomExecutionPatch & Partial<Pick<GroupTaskRecord, "title" | "pinned" | "nextCwd">> & { turnTimeoutMinutes?: number | null; archivedAt?: number | null; activity?: "waiting-on-you" | null; closed?: { at: number; by: NonNullable<GroupTaskRecord["closedBy"]> } | null };
 
 
 
@@ -933,6 +933,12 @@ export class Store {
     this.commitGroupChange(group, "the thread change", () => {
       if (patch.title !== undefined) task.title = patch.title.trim().slice(0, 80) || UNTITLED_TASK;
       if (patch.nextCwd !== undefined) task.nextCwd = patch.nextCwd;
+      if (patch.modelSelection === null) delete task.modelSelection;
+      else if (patch.modelSelection) task.modelSelection = { ...patch.modelSelection };
+      if (patch.surface === null) delete task.surface;
+      else if (patch.surface) task.surface = patch.surface;
+      if (patch.remoteDesktopId === null) delete task.remoteDesktopId;
+      else if (patch.remoteDesktopId) task.remoteDesktopId = patch.remoteDesktopId;
       if (patch.pinned) task.pinned = true; else if (patch.pinned === false) delete task.pinned; if (patch.activity) task.activity = patch.activity; else if (patch.activity === null) delete task.activity;
       for (const key of ["turnTimeoutMinutes", "archivedAt"] as const) if (patch[key] === null) delete task[key]; else if (patch[key] !== undefined) task[key] = patch[key];
       if (patch.closed) Object.assign(task, { closedAt: patch.closed.at, closedBy: structuredClone(patch.closed.by) }); else if (patch.closed === null) { delete task.closedAt; delete task.closedBy; }

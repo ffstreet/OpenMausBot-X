@@ -9,7 +9,7 @@ import { addForkOptimistic, reduceForkPanel, removeForkOptimistic, runForkEffect
 import { use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createAppStore } from "./app-store"; import { readOneBot } from "./bot-read"; import { sameJson } from "./same-json"; import { forgetSharedSession } from "@/lib/session-reuse"; import { StoreContext, StoreSourceContext } from "./store-context";
 import { flushSync } from "react-dom";
-import type { BotMovedTo, BotVisibility, CardAnswerer, CloudBackend, ConnectorToolGrant, EffortLevel, InstalledPackageMetadata, LiveCallState, ServerFrame, GroupThreadUsage, ResolvedSender, SteerQueueReason, WireBot, WireGroup, WireTask, OptionCardData as WireOptionCard } from "../../shared/wire"; import type { InstanceEndpointInfo } from "../../shared/claude-endpoint";
+import type { BotMovedTo, BotVisibility, CardAnswerer, CloudBackend, ConnectorToolGrant, EffortLevel, InstalledPackageMetadata, LiveCallState, ServerFrame, GroupThreadUsage, RoomExecutionSettings, ResolvedSender, SteerQueueReason, WireBot, WireGroup, WireTask, OptionCardData as WireOptionCard } from "../../shared/wire"; import type { InstanceEndpointInfo } from "../../shared/claude-endpoint";
 import { movesThreadToTop } from "../../shared/wire"; import type { DefaultBotFields } from "../../shared/default-bot";
 import { reorderIfMoved, reorderNamesIfMoved } from "../../shared/bot-order";
 import { withOneChief } from "../../shared/bot-owner";
@@ -193,7 +193,7 @@ export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chie
   hasMore?: boolean;
 }
 
-export interface GroupTask {
+export interface GroupTask extends RoomExecutionSettings {
   threadId: string;
   unread?: boolean;
   lastReadMessageId?: string;
@@ -208,7 +208,7 @@ export interface GroupTask {
   turnTimeoutMinutes?: number;
   archivedAt?: number; activity?: "waiting-on-you"; closedAt?: number; closedBy?: import("../../shared/room-threads").RoomThreadCloser;
   lastThreadOrderAt?: number;
-  working?: boolean;
+  working?: boolean; steerInstanceId?: string | null;
   busyBotId?: string | null;
 }
 
@@ -597,6 +597,7 @@ export type Action =
   | { type: "cancelRoutineRun"; runId: string }
   | { type: "markRoutineRunSeen"; runId: string }
   | { type: "markAllRoutineRunsSeen" }
+  | { type: "roomExecutionSaved"; groupId: string; task: import("../../shared/wire").GroupTask }
   | { type: "groupPatched"; group: Partial<Group> & { id: string } }
   | {
       type: "groupSnapshot";
@@ -1681,6 +1682,9 @@ function reduceApp(state: AppState, action: Action): AppState {
       }));
     case "renameGroupTask":
       return patchGroupTask(state, action.groupId, action.threadId, { title: action.title });
+    case "roomExecutionSaved":
+      return patchGroupTask(state, action.groupId, action.task.threadId, {
+        surface: action.task.surface, modelSelection: action.task.modelSelection, remoteDesktopId: action.task.remoteDesktopId });
     case "pinGroupTask":
       return patchGroupTask(state, action.groupId, action.threadId, { pinned: action.pinned ? true : undefined });
     case "archiveGroupTask":

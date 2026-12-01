@@ -110,6 +110,16 @@ afterEach(() => {
 });
 
 describe("the Advanced composer in a bot chat", () => {
+  it("opens the current room topic's execution settings from the composer menu", () => {
+    render({ group: { ...room, tasks: [{ ...task, threadId: room.threadId }] }, members: [bot, peer] });
+    click(plus());
+    click(item("room-topic-execution"));
+    const settings = container.querySelector('section[aria-labelledby]')!;
+    expect(settings.textContent).toContain("Topic computer and model");
+    expect(settings.textContent).toContain("Follow the replying bot");
+    expect(fixture.model).toMatchObject({ bot: { threadId: room.threadId, modelSelection: { instanceId: "" } } });
+  });
+
   it("puts the field on its own line above one footer row, on the floating surface", () => {
     render({ bot });
     expect(classes('[data-tour="composer"]')).toEqual(expect.arrayContaining(["rounded-[18px]", "bg-composer", "ring-[0.5px]", "composer-shell", "shadow-(--shadow-composer)"]));

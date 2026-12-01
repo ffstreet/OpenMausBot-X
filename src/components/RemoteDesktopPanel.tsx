@@ -21,7 +21,7 @@ export function useRemoteDesktops(config: object | null | undefined) {
   return desktops;
 }
 
-function RemoteDesktopPicker({ desktops, label, id, disabled, fallback, onSelect }: {
+export function RemoteDesktopPicker({ desktops, label, id, disabled, fallback, onSelect }: {
   desktops: RemoteDesktopSummary[];
   label: string;
   id?: string;

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
-import type { ResolvedSender, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
+import type { ResolvedSender, RoomExecutionSettings, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
 import { admit } from "../admission.ts";
 import {
   cancelChannelMessage,
@@ -44,6 +44,7 @@ import { conversationLanguage } from "../server-lines.ts";
 import { bulkDeleteThreadIds, outsideClosedScope, type BulkDeleteRefusal } from "./bulk-delete.ts";
 import { FORK_BUSY, FORK_NO_TEXT, parseForkRequest } from "./fork-request.ts";
 import { validateConversationCwd } from "../bot-cwd.ts";
+import { roomExecutionSettings } from "../host/room-execution.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { sawThread } from "../thread-presence.ts";
 import { readThreadNotifications, type NotificationListed } from "./notifications.ts";
@@ -117,6 +118,7 @@ export interface ChannelRouteDeps {
   markRoomStopped?(threadId: string, botId: string, by: ResolvedSender | undefined): void;
   /** Whether this bot's live turn in the thread is a job another bot handed it. */
   speakerOnHandedWork(threadId: string, botId: string): boolean;
+  roomSteerInstance?(groupId: string, threadId: string, queued?: RoomExecutionSettings): ProviderInstance | null | undefined;
   drainQueuedChannelSends(): void;
   clearTurnDigestState(threadId: string): void;
   closeOpenApprovals(threadId: string): void;
@@ -595,6 +597,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               sender: messageSender(auth),
               trigger,
               mentions: lineMentions,
+              roomExecution: current.dm ? undefined : roomExecutionSettings(store.groupTaskByThread(current.id, threadId)),
               ...(pick ? { pointed: pick } : {}),
             });
             board?.resume();
@@ -646,12 +649,13 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         groupSpeakers.get(targetThreadId)?.botId ??
         (targetThreadId === current.threadId ? current.busyBotId : undefined);
       const speaker = speakerBotId ? store.bot(speakerBotId) : undefined;
-      const instance = speaker ? runningTurnInstance(speaker, targetThreadId) : undefined;
       // Hold the queue atomically: the room's settle drains it or this request steers its head, never both.
       const held = holdChannelQueue(current.id, targetThreadId, m[2]);
       if (!held) return json(res, 404, { error: "no such queued message" });
       const headGroup = headChannelGroup(held.items);
       const [head] = headGroup;
+      const instance = !current.dm && deps.roomSteerInstance ? deps.roomSteerInstance(current.id, targetThreadId, head?.roomExecution)
+        : speaker ? runningTurnInstance(speaker, targetThreadId) : undefined;
       const waitsItsTurn = owners.joinRefusal(auth, targetThreadId, headGroup.map((item) => item.sender));
       if (waitsItsTurn) {
         restoreHeldChannelQueue(held);
@@ -670,7 +674,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         }),
         engineCanSteer: Boolean(instance?.adapter.capabilities.queueing && instance.adapter.steer),
         carriesImages: !steerInput || steerInput.images.length > 0,
-        engineCanSteerImages: Boolean(steerInput) && engineSteersImages(instance),
+        engineCanSteerImages: Boolean(steerInput) && engineSteersImages(instance ?? undefined),
         isQueueHead: Boolean(head && head.id === m[2]),
       });
       if (decision.action === "refuse") {

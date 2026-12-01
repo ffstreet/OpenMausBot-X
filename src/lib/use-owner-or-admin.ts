@@ -30,9 +30,10 @@ function lookUp(): void {
     });
 }
 
-export function useOwnerOrAdmin(): boolean | null {
+export function useOwnerOrAdmin(enabled = true): boolean | null {
   const [allowed, setAllowed] = useState<boolean | null>(known ?? (retry ? false : null));
   useEffect(() => {
+    if (!enabled) return;
     listeners.add(setAllowed);
     if (known !== null) setAllowed(known);
     else if (retry) setAllowed(false);
@@ -40,6 +41,6 @@ export function useOwnerOrAdmin(): boolean | null {
     return () => {
       listeners.delete(setAllowed);
     };
-  }, []);
+  }, [enabled]);
   return allowed;
 }

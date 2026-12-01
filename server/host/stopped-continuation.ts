@@ -7,12 +7,14 @@ import { validateBotCwd } from "../bot-cwd.ts";
 import { stoppedTurnRow, type PersonStops } from "../person-stops.ts";
 import type { UsageTrigger } from "../usage-ledger.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
+import type { RoomExecutionCheckpoint } from "./room-execution.ts";
 
 export type StoppedContinuation = {
   threadId: string;
   botId: string;
   requestMessageId: string;
   cwd: string | null;
+  roomExecution?: RoomExecutionCheckpoint;
 };
 
 export class ActiveStopContinuations {
@@ -154,7 +156,7 @@ export function createStoppedContinuationRoute(deps: {
     if (deps.botHeld(botId) || (group && deps.roomHeld(group, botId))) return conflict("take the bot off hold before continuing");
     const folder = cwd ? validateBotCwd(cwd) : null;
     if (folder && !folder.ok) return conflict(folder.error);
-    if (cwd && !deps.modelWorksInFolder(bot.modelSelection)) return conflict("the bot's current model cannot work in this turn's folder");
+    if (cwd && !deps.modelWorksInFolder(checkpoint.roomExecution?.modelSelection ?? bot.modelSelection)) return conflict("the bot's current model cannot work in this turn's folder");
 
     const prompt = continuationPrompt(request, messages, stop);
     store.patchMessage(threadId, stopId, { canContinue: false });

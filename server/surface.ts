@@ -33,6 +33,21 @@ export function parseSurface(value: unknown): Surface | undefined {
   return typeof value === "string" && SURFACES.has(value) ? (value as Surface) : undefined;
 }
 
+export function checkedConversationSurface(
+  body: { surface?: unknown; remoteDesktopId?: unknown },
+  hasRemoteDesktop?: (id: string) => boolean,
+): { ok: true; surface?: Surface | null; remoteDesktopId?: string | null } | { ok: false; error: string } {
+  const surface = body.surface === null ? null : parseSurface(body.surface);
+  if (body.surface !== undefined && surface === undefined) {
+    return { ok: false, error: "surface must be cloud, vm, local, browser, remote, or null to follow the bot" };
+  }
+  const id = body.remoteDesktopId;
+  if (id !== undefined && id !== null && (surface !== "remote" || typeof id !== "string" || !hasRemoteDesktop?.(id))) {
+    return { ok: false, error: "Choose an available remote desktop for this conversation." };
+  }
+  return { ok: true, surface, remoteDesktopId: id };
+}
+
 export function surfaceOfComputerKind(kind: "box" | "vps" | "vm" | "local" | "remote" | null): Surface | null {
   if (kind === "box" || kind === "vps") return "cloud";
   return kind;

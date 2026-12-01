@@ -11,7 +11,7 @@ import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SkillReview } from "../skill-review.ts";
 import { isProjectEmoji, type BotRecord, type Store, type TaskRecord } from "../store.ts";
-import { parseSurface } from "../surface.ts";
+import { checkedConversationSurface } from "../surface.ts";
 import type { ThreadStarters } from "../thread-starters.ts";
 import { titleConversationExcerpt, type ThreadTitleSource } from "../thread-title.ts";
 import type { MessagePage } from "./channels.ts";
@@ -370,25 +370,16 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         patch.link = link;
         patch.linkAuto = link ? undefined : false;
       }
-      if (body.surface !== undefined) {
+      if (body.surface !== undefined || body.remoteDesktopId !== undefined) {
         if (threadBusy(current.id, current.threadId)) return json(res, 409, { error: "Stop this thread before changing its computer destination." });
-        // Recorded as the person's, so a Works on change never sweeps it; null follows the bot's Works on again.
-        if (body.surface === null) {
-          patch.surface = undefined;
-          patch.surfaceSource = undefined;
-          patch.remoteDesktopId = undefined;
-        } else if (parseSurface(body.surface)) {
-          patch.surface = parseSurface(body.surface);
-          patch.surfaceSource = "user";
-          if (patch.surface !== "remote") patch.remoteDesktopId = undefined;
-        } else return json(res, 400, { error: "surface must be cloud, vm, local, browser, remote, or null to follow the bot" });
-      }
-      if (body.remoteDesktopId !== undefined) {
-        if (threadBusy(current.id, current.threadId)) return json(res, 409, { error: "Stop this thread before changing its computer destination." });
-        if (body.remoteDesktopId === null) patch.remoteDesktopId = undefined;
-        else if (body.surface !== "remote" || typeof body.remoteDesktopId !== "string" || !deps.hasRemoteDesktop?.(body.remoteDesktopId)) {
-          return json(res, 400, { error: "Choose an available remote desktop for this conversation." });
-        } else patch.remoteDesktopId = body.remoteDesktopId;
+        const checked = checkedConversationSurface(body, deps.hasRemoteDesktop);
+        if (!checked.ok) return json(res, 400, { error: checked.error });
+        if (checked.surface !== undefined) {
+          patch.surface = checked.surface ?? undefined;
+          patch.surfaceSource = checked.surface ? "user" : undefined;
+          if (checked.surface !== "remote") patch.remoteDesktopId = undefined;
+        }
+        if (checked.remoteDesktopId !== undefined) patch.remoteDesktopId = checked.remoteDesktopId ?? undefined;
       }
       if (body.pinnedMessageId !== undefined) {
         if (body.pinnedMessageId === null || body.pinnedMessageId === "") patch.pinnedMessageId = undefined;

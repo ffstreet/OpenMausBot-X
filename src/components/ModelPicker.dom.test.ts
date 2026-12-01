@@ -99,6 +99,19 @@ afterEach(() => {
 });
 
 describe("choosing a model with the keyboard", () => {
+  it("chooses an independent topic model with no bot-default write", async () => {
+    const onSelectionChange = vi.fn();
+    const bot = { ...scout(), id: "room-topic-fixture", modelSelection: { instanceId: "", model: "Follow the replying bot" } };
+    flushSync(() => root.render(createElement(ModelPicker, { bot, contained: true, onSelectionChange })));
+    expect(chip().textContent).toContain("Follow the replying bot");
+    await openWith("ArrowDown");
+    press("s");
+    expect(focused()?.textContent).toBe("Sonnet 5.5");
+    press("Enter");
+    expect(onSelectionChange).toHaveBeenCalledWith({ instanceId: "claude", model: "claude-sonnet-5-5" });
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+  });
+
   it("opens from the chip, starts on the current model, moves with the arrows and picks with Enter", async () => {
     fixture.instances = [{ ...claude(three), capabilities: {} }];
     render();

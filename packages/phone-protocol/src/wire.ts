@@ -1,3 +1,5 @@
+import type { RoomExecutionSettings } from "./room-execution.ts";
+export type { RoomExecutionPatch, RoomExecutionSettings } from "./room-execution.ts";
 /** The client-visible wire model for tasks, bots, messages and rooms. A field
  * here is one the server emits in every response and SSE frame that carries
  * the shape. */
@@ -794,7 +796,7 @@ export type GroupDefaultResponder =
   | { kind: "auto"; fallbackBotId?: string };
 
 /** One independent conversation inside a user-created channel. */
-export interface GroupTask {
+export interface GroupTask extends RoomExecutionSettings {
   threadId: string;
   /** Replies in this conversation that have not been read. */
   unread?: boolean;
@@ -821,6 +823,8 @@ export interface GroupTask {
   titleFromFirstMessage?: true;
   /** Whether a turn is actively running in this thread. */
   working?: boolean;
+  /** Live engine for steering, or null while the current reply cannot accept a new message. */
+  steerInstanceId?: string | null;
   /** The member bot currently speaking or generating in this thread, if any. */
   busyBotId?: string | null;
 }

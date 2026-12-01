@@ -110,10 +110,11 @@ export function PlaceMark({ bot, task }: { bot: Pick<Bot, "computer">; task?: Pi
   );
 }
 
-export function PlaceChip({ bot, task, live, disabled = false, onPin }: {
+export function PlaceChip({ bot, task, live, disabled = false, onPin, followLabel }: {
   bot: Bot;
   task?: Pick<Task, "surface" | "surfaceAuto"> | null;
   live: boolean;
+  followLabel?: string;
   disabled?: boolean;
   onPin: (surface: Place | null) => void;
 }) {
@@ -125,9 +126,9 @@ export function PlaceChip({ bot, task, live, disabled = false, onPin }: {
   const pin = personPin(task);
   const pinned = Boolean(pin);
   const off = effective === "off";
-  const label = t(placeLabelKey(effective));
+  const label = !pin && followLabel ? followLabel : t(placeLabelKey(effective));
   const showLive = live && effective !== "off" && effective !== "auto";
-  const title = off ? t("place.offHint") : disabled ? t("place.busy") : pinned ? t("place.pinnedHere") : t("place.fromBot");
+  const title = followLabel && !pinned ? followLabel : off ? t("place.offHint") : disabled ? t("place.busy") : pinned ? t("place.pinnedHere") : t("place.fromBot");
 
   useEffect(() => {
     if (!open) return;
@@ -163,7 +164,7 @@ export function PlaceChip({ bot, task, live, disabled = false, onPin }: {
         {showLive && <span className="absolute right-1.5 top-1.5 size-1.5 animate-pulse rounded-full bg-success" aria-label={t("place.live")} />}
       </button>
       {motion.shown && (
-        <div role="menu" aria-label={t("place.chipTitle")} className={cn("absolute bottom-full left-0 z-40 mb-2 w-[300px] overflow-hidden", MENU_SHEET, motion.className)} {...motion.exitProps}>
+        <div role="menu" aria-label={t("place.chipTitle")} className={cn("absolute bottom-full z-40 mb-2 w-[min(300px,calc(100vw-2rem))] overflow-hidden", followLabel ? "end-0" : "left-0", MENU_SHEET, motion.className)} {...motion.exitProps}>
           <div className={MENU_HEADING}>{t("place.chipTitle")}</div>
           <div className="flex flex-col gap-1">
             <button
@@ -175,27 +176,28 @@ export function PlaceChip({ bot, task, live, disabled = false, onPin }: {
             >
               <PlaceIcon place={botDefault} size={16} className="mt-px shrink-0 text-ink-secondary" aria-hidden="true" />
               <span className="min-w-0 flex-1">
-                <span className="block text-[14px] leading-[18px] text-ink">{followsAuto ? t("place.auto") : t("place.followBot")}</span>
-                <span className="block text-[12px] leading-4 text-ink-secondary">
+                <span className="block text-[14px] leading-[18px] text-ink">{followLabel ?? (followsAuto ? t("place.auto") : t("place.followBot"))}</span>
+                {!followLabel && <span className="block text-[12px] leading-4 text-ink-secondary">
                   {followsAuto ? t("place.autoDetail") : t("place.followBotDetail", { place: t(placeLabelKey(botDefault)) })}
-                </span>
+                </span>}
               </span>
               {!pinned && <Check size={14} className="mt-0.5 shrink-0 text-accent" aria-hidden="true" />}
             </button>
             {PLACES.filter((place) => places[place].listed).map((place) => {
               const selected = pin === place;
               const { view, reachable, policy } = places[place];
-              const detail = !policy ? t("place.unavailable") : placeHasIssue(view) ? view.short : t(DESCRIPTION[place]);
+              const allowed = followLabel ? policy : reachable;
+              const detail = !policy ? t("place.unavailable") : !followLabel && placeHasIssue(view) ? view.short : t(DESCRIPTION[place]);
               return (
                 <button
                   key={place}
                   type="button"
                   role="menuitemradio"
                   aria-checked={selected}
-                  disabled={!reachable}
+                  disabled={!allowed}
                   title={!policy ? t("place.unavailable") : placeHasIssue(view) ? view.line : undefined}
                   onClick={() => choose(place)}
-                  className={cn("flex items-start gap-2 rounded-md px-2 py-1.5 text-left", selected ? "bg-menu-active" : reachable ? "hover:bg-menu-hover" : "cursor-not-allowed opacity-45")}
+                  className={cn("flex items-start gap-2 rounded-md px-2 py-1.5 text-left", selected ? "bg-menu-active" : allowed ? "hover:bg-menu-hover" : "cursor-not-allowed opacity-45")}
                 >
                   <PlaceIcon place={place} size={16} className="mt-px shrink-0 text-ink-secondary" aria-hidden="true" />
                   <span className="min-w-0 flex-1">

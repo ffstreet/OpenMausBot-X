@@ -54,11 +54,17 @@ export function createRemoteDesktops(deps: {
     return deps.enabled() && (id === LEGACY_REMOTE_DESKTOP ? Boolean(legacy()) : Boolean(deps.profiles.get(id)));
   }
 
-  function target(id?: string) {
+  function selectedId(id?: string) {
     if (!deps.enabled()) return;
+    if (id) return has(id) ? id : undefined;
+    if (legacy()) return LEGACY_REMOTE_DESKTOP;
+    const profiles = deps.profiles.list();
+    return profiles.length === 1 ? profiles[0]?.id : undefined;
+  }
+
+  function target(id?: string) {
+    const selected = selectedId(id);
     const fallback = legacy();
-    const profiles = id || fallback ? [] : deps.profiles.list();
-    const selected = id ?? (fallback ? LEGACY_REMOTE_DESKTOP : profiles.length === 1 ? profiles[0]?.id : undefined);
     if (!selected) return;
     if (selected === LEGACY_REMOTE_DESKTOP) return fallback ? { id: selected, desktop: createDesktop(fallback) } : undefined;
     const saved = deps.profiles.get(selected);
@@ -183,5 +189,10 @@ export function createRemoteDesktops(deps: {
     }
   }
 
-  return { configured, listed, has, release, mount, rpc, preview };
+  function mountedId(owner: Owner): string | undefined {
+    const turn = turns.get(owner.threadId);
+    return turn?.generation === owner.generation ? turn.id : undefined;
+  }
+
+  return { configured, listed, has, mountedId, release, mount, rpc, preview };
 }

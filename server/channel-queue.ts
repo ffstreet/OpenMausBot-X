@@ -4,7 +4,7 @@
 import { newId } from "./contracts.ts";
 import { chatFollowups, saveChatFollowup, settleChatFollowups } from "./message-db.ts";
 import { drainCoalesceHead, DRAIN_COALESCE_MAX_ITEMS } from "./admission.ts";
-import type { ResolvedSender } from "../shared/wire.ts";
+import type { ResolvedSender, RoomExecutionSettings } from "../shared/wire.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
 import type { RoomPick } from "./room-pointed.ts";
 
@@ -22,6 +22,7 @@ export interface ChannelQueueItem {
   mentions?: string[];
   /** What the person pointed at in a member's page; only that page's bot reads it. */
   pointed?: RoomPick;
+  roomExecution?: RoomExecutionSettings;
   queuedAt: number;
 }
 
@@ -69,6 +70,7 @@ export function queueChannelMessage(
     reaction?: string;
     mentions?: string[];
     pointed?: RoomPick;
+    roomExecution?: RoomExecutionSettings;
   } = {},
 ): QueuedChannelMessage {
   const entry = queues.get(threadId) ?? { groupId, items: [] };
@@ -85,6 +87,7 @@ export function queueChannelMessage(
     ...(options.reaction ? { reaction: options.reaction } : {}),
     ...(options.mentions?.length ? { mentions: options.mentions } : {}),
     ...(options.pointed ? { pointed: options.pointed } : {}),
+    ...(options.roomExecution ? { roomExecution: options.roomExecution } : {}),
     queuedAt: Date.now(),
   };
   saveChatFollowup({ id: item.id, kind: "channel", ownerId: groupId, threadId, payload: item });
@@ -215,7 +218,10 @@ function coalesceIdentity(item: ChannelQueueItem): string {
   if (item.via === "api") return `api:${item.id}`;
   if (item.mode !== "chat") return `mode:${item.mode}:${item.id}`;
   if (item.pointed) return `pointed:${item.id}`;
-  return item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
+  const person = item.sender?.id ?? item.sender?.name ?? null;
+  const pick = item.roomExecution?.modelSelection;
+  return JSON.stringify([person, item.roomExecution?.surface, item.roomExecution?.remoteDesktopId,
+    pick?.instanceId, pick?.model, pick?.effort, pick?.variant]);
 }
 
 export function queuedChannelSends(threadId: string): number {

@@ -40,6 +40,9 @@ export function createGroupFork(source: GroupTaskRecord, path: Message[], source
     origin: { threadId: source.threadId, messageId },
     lastReadMessageId: messageId,
     ...(source.pinnedCwd !== undefined ? { pinnedCwd: source.pinnedCwd } : {}),
+    ...(source.modelSelection ? { modelSelection: { ...source.modelSelection } } : {}),
+    ...(source.surface ? { surface: source.surface } : {}),
+    ...(source.remoteDesktopId ? { remoteDesktopId: source.remoteDesktopId } : {}),
   };
   registerImportedFork(task, history, messageId, register);
   return task;

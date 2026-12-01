@@ -72,6 +72,13 @@ describe("channel queue batches", () => {
     expect(headChannelGroup([first, second])).toEqual([first]);
   });
 
+  it("keeps messages accepted under different topic settings in separate turns", () => {
+    const before = item("before", { roomExecution: {} });
+    const after = item("after", { roomExecution: { surface: "browser" } });
+    expect(headChannelGroup([before, after])).toEqual([before]);
+    expect(headChannelGroup([after, item("same", { roomExecution: { surface: "browser" } })])).toHaveLength(2);
+  });
+
   it("still coalesces one person's replies after their display name changes", () => {
     const first = item("first", { replyToId: "reply-a", sender: { id: "priya", name: "Priya" } });
     const second = item("second", { replyToId: "reply-a", sender: { id: "priya", name: "Priya Shah" } });
