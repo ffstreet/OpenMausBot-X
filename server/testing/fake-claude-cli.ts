@@ -872,6 +872,14 @@ const runBash = (command: string): { ok: boolean; content: string } => {
   return { ok: ran.status === 0, content: output };
 };
 
+const scriptedToolReply = (call: ScriptedToolCall): { ok: boolean; content: unknown } => {
+  if (call.server) return mcpToolCall(call.server, call.name, call.input);
+  if (call.name === "Bash" && call.output === undefined && process.env.FAKE_CLAUDE_RUN_BASH === "1") {
+    return runBash(String(call.input.command ?? ""));
+  }
+  return { ok: call.ok, content: call.output };
+};
+
 // Each stand-in exits once this CLI is gone, so a killed fixture never leaves one behind.
 const ORPHAN_EXIT = "const parent = process.ppid; const orphaned = () => { try { process.kill(parent, 0); return false; } catch { return true; } };";
 const STAND_INS: Record<Exclude<ScriptedHold, true>, string> = {
@@ -896,7 +904,7 @@ const playHeldCalls = (calls: ScriptedToolCall[], usage: object, done: () => voi
     out({ type: "assistant", message: { id: `msg-${id}`, content: [{ type: "tool_use", id, name: call.name, input: call.input }], usage } });
     event({ type: "message_stop" });
     const answer = () => {
-      const reply = call.server ? mcpToolCall(call.server, call.name, call.input) : { ok: call.ok, content: call.output ?? "" };
+      const reply = scriptedToolReply(call);
       out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !reply.ok, content: reply.content }] } });
       // A model takes a moment to write its next call; back-to-back frames would only test the coalescing.
       setTimeout(() => next(index + 1), 600);
@@ -1305,6 +1313,8 @@ const playTurn = (prompt: JsonValue, late = false) => {
   }
   const scriptedToolCalls = turnToolCalls(markerText(steeredText(prompt)));
   if (scriptedToolCalls?.some((call) => call.hold)) {
+    const opening = process.env.FAKE_CLAUDE_HELD_OPENING;
+    if (opening) out({ type: "assistant", message: { content: [{ type: "text", text: opening }], usage } });
     playHeldCalls(scriptedToolCalls, usage, () => {
       for (const text of replyParts) out({ type: "assistant", message: { content: [{ type: "text", text }], usage } });
       finish();
@@ -1316,9 +1326,7 @@ const playTurn = (prompt: JsonValue, late = false) => {
     for (const call of scriptedToolCalls) {
       const id = call.id ?? `tu-${process.pid}-${++toolUseCount}`;
       out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: call.name, input: call.input }], usage } });
-      const reply = call.server ? mcpToolCall(call.server, call.name, call.input)
-        : call.name === "Bash" && call.output === undefined && process.env.FAKE_CLAUDE_RUN_BASH === "1" ? runBash(String((call.input as { command?: unknown } | undefined)?.command ?? ""))
-        : { ok: call.ok, content: call.output };
+      const reply = scriptedToolReply(call);
       out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !reply.ok, content: reply.content }] } });
       if (!reply.ok) {
         // Claude Code 2.1.296 runs only PostToolUseFailure for a failed call, with the result text as `error`.

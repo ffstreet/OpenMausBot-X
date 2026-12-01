@@ -2962,6 +2962,8 @@
   "chat.findShortcut": "Find in conversation (⌘F)",
   "chat.stop": "Stop",
   "chat.stopTurn": "Stop this turn",
+  "chat.continue": "Continue",
+  "chat.continueTurn": "Continue this turn",
   "chat.computer": "Bot's screen",
   "chat.watchScreen": "Watch",
   "chat.watchScreenHint": "Watch what the bot is doing on its screen",

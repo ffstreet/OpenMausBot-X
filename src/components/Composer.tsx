@@ -4,7 +4,8 @@ import { useComposerDictation } from "@/lib/use-composer-dictation"; import { is
 import { ComposerForkError, useComposerFork } from "./ComposerFork";
 import { isNewChatThread } from "@/state/new-chat";
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
-import { Mic, Square } from "lucide-react";
+import { Mic } from "lucide-react";
+import { ComposerTurnControls } from "./ComposerTurnControls";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { sameDrawnBots } from "@/lib/drawn-bots";
 import { visibleMessages, currentTaskBot, type Action, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
 import { cn } from "@/lib/cn";
@@ -160,7 +161,8 @@ export function Composer({
     state.instances.find((i) => i.instanceId === steerInstanceId)?.capabilities?.queueing === true;
   const composerTask = profile?.tasks?.find((task) => task.threadId === threadId);
   // Visible branch only: an approval left on an abandoned branch must not block the composer.
-  const approvals = pendingApprovals(group ? group.messages : bot ? visibleMessages(bot) : []);
+  const messages = group ? visibleMessages(group) : bot ? visibleMessages(bot) : [];
+  const approvals = pendingApprovals(messages);
   const approval = approvals[0];
   // A Turn on card can wait while the person walks to their computer: they can still write meanwhile.
   const blocking = Boolean(approval && !approval.message.card?.computerAsk);
@@ -943,23 +945,9 @@ export function Composer({
               onPin={pinPlace} />
           )}
           <div data-composer-actions className={cn("flex items-center", simpleDock ? "gap-2" : "gap-1", stacked && "ms-auto")}>
-          {(simpleDock ? stoppable : busy && mayStop) && !locked && (
-          <button
-            onClick={interruptTurn}
-            aria-label={t("chat.stopTurn")}
-            data-composer-stop={simpleDock ? (stopInSlot ? "slot" : "beside") : undefined}
-            className={cn(
-              "flex shrink-0 items-center justify-center rounded-full",
-              !simpleDock ? "size-8 text-ink-secondary hover:bg-raised hover:text-ink"
-                : stopInSlot ? cn("size-7", slot.button.className)
-                : SIMPLE_CONTROL,
-            )}
-            style={stopInSlot ? slot.button.style : undefined}
-            title={t("chat.stop")}
-          >
-            <Square size={simpleDock ? 10 : 14} className="fill-current" />
-          </button>
-        )}
+          {!locked && <ComposerTurnControls threadId={threadId} messages={messages} mayAct={state.config?.team ? mayAct : undefined}
+            showStop={simpleDock ? stoppable : busy && mayStop} showContinue={!busy && !stoppable && !blocking}
+            onStop={interruptTurn} compact={simpleDock} inSlot={stopInSlot} slot={slot.button} />}
         {!locked && <ComposerContextMenu bot={bot} group={group} members={members} handle={contextMenu} className={cn(simpleDock ? "size-7" : "size-8", advanced || singleRow ? "text-ink-secondary hover:bg-raised hover:text-ink" : SIMPLE_CONTROL)} />}
         {micShown && (
           <button

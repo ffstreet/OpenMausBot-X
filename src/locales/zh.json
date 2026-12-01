@@ -2926,6 +2926,8 @@
   "chat.findShortcut": "在对话中查找（⌘F）",
   "chat.stop": "停止",
   "chat.stopTurn": "停止本轮",
+  "chat.continue": "继续",
+  "chat.continueTurn": "继续本轮",
   "chat.computer": "机器人的屏幕",
   "chat.watchScreen": "观看",
   "chat.watchScreenHint": "观看机器人在屏幕上做什么",

@@ -16,8 +16,8 @@ export function pageSize(raw: string | null): number | null | undefined {
 }
 
 function publicMessage(message: Message): Message {
-  if (message.fileCwd === undefined) return message;
-  const { fileCwd: _fileCwd, ...visible } = message;
+  if (message.fileCwd === undefined && message.stoppedContinuation === undefined) return message;
+  const { fileCwd: _fileCwd, stoppedContinuation: _stoppedContinuation, ...visible } = message;
   return visible;
 }
 

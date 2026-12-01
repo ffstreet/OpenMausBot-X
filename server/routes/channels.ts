@@ -114,6 +114,7 @@ export interface ChannelRouteDeps {
   /** What a resent line may have been saved as by `boardReply`. */
   boardAddressed?(groupId: string, threadId: string, text: string): string | null;
   cancelGroupTurnOperations(groupId: string, threadId: string): void;
+  markRoomStopped?(threadId: string, botId: string, by: ResolvedSender | undefined): void;
   /** Whether this bot's live turn in the thread is a job another bot handed it. */
   speakerOnHandedWork(threadId: string, botId: string): boolean;
   drainQueuedChannelSends(): void;
@@ -804,13 +805,17 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               : undefined;
           return {
             threadId,
+            botId: busy?.id,
             instance: busy ? runningTurnInstance(busy, threadId) : undefined,
           };
         });
         const refusal = targetThreadIds.map((threadId) => owners.stopRefusal(auth, threadId)).find(Boolean);
         if (refusal) return { status: 403, body: { error: refusal, code: "stop_not_yours" } };
         // Abort every queued operation before the first provider round trip, so none begins while Stop awaits.
-        for (const { threadId } of interruptTargets) cancelGroupTurnOperations(group.id, threadId);
+        for (const { threadId, botId } of interruptTargets) {
+          if (botId) deps.markRoomStopped?.(threadId, botId, messageSender(auth));
+          cancelGroupTurnOperations(group.id, threadId);
+        }
         for (const { threadId, instance } of interruptTargets) {
           revokeInternalCapabilitiesForThread(threadId);
           await instance?.adapter.interruptTurn(threadId).catch(() => {});

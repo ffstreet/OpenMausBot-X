@@ -2510,6 +2510,8 @@
   "chat.findShortcut": "在對話中尋找（⌘F）",
   "chat.stop": "停止",
   "chat.stopTurn": "停止這個回合",
+  "chat.continue": "繼續",
+  "chat.continueTurn": "繼續這個回合",
   "chat.computer": "機器人的畫面",
   "chat.watchScreen": "觀看",
   "chat.watchScreenHint": "觀看機器人在畫面上做什麼",
