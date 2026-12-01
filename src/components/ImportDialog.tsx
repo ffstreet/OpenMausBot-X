@@ -62,10 +62,11 @@ function TeamTemplateList({ team, onOpen, disabled }: { team: string; onOpen: (s
   );
 }
 
-/** Import: paste a GitHub link or choose a folder, see what it brings, then Add. `onAdded` gets the line to show. */
+/** Import: paste a repository link or choose a folder, see what it brings, then Add. `onAdded` gets the line to show. */
 export function ImportDialog({ initialUrl, onClose, onAdded }: { initialUrl?: string; onClose: () => void; onAdded: (line: string) => void }) {
   const { dispatch } = useStore();
   const [url, setUrl] = useState(initialUrl ?? "");
+  const [giteaToken, setGiteaToken] = useState("");
   const [source, setSource] = useState<ImportSource | null>(null);
   const [details, setDetails] = useState<TemplateDetails | null>(null);
   const [busy, setBusy] = useState<"preview" | "add" | null>(null);
@@ -73,6 +74,10 @@ export function ImportDialog({ initialUrl, onClose, onAdded }: { initialUrl?: st
   const folderInput = useRef<HTMLInputElement>(null);
   const titleId = useId();
   const fieldId = useId();
+  const tokenId = useId();
+  const repositoryUrl = URL.canParse(url.trim()) ? new URL(url.trim()) : null;
+  const canUseGiteaToken = repositoryUrl?.protocol === "https:" &&
+    !["github.com", "www.github.com", "raw.githubusercontent.com"].includes(repositoryUrl.hostname);
   const pick = window.ogb?.remoteClient?.active ? undefined : window.ogb?.pickFolder;
   const team = useTeamTemplatesOwner();
 
@@ -114,7 +119,7 @@ export function ImportDialog({ initialUrl, onClose, onAdded }: { initialUrl?: st
     }
   };
 
-  const back = () => { setDetails(null); setSource(null); setError(""); };
+  const back = () => { setDetails(null); setSource(null); setGiteaToken(""); setError(""); };
   const spinner = <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />;
 
   return (
@@ -126,15 +131,27 @@ export function ImportDialog({ initialUrl, onClose, onAdded }: { initialUrl?: st
         </button>
       </> : <button type="button" className="ui-button ui-button-md" onClick={onClose}>{t("common.cancel")}</button>}>
       {details ? <TemplateDetailsBody details={details} /> : (
-        <form data-import-form onSubmit={(event) => { event.preventDefault(); if (url.trim()) void preview({ url: url.trim() }); }}>
+        <form data-import-form onSubmit={(event) => {
+          event.preventDefault();
+          if (url.trim() && busy === null) void preview({
+            url: url.trim(), ...(canUseGiteaToken && giteaToken.trim() ? { giteaToken: giteaToken.trim() } : {}),
+          });
+        }}>
           <label htmlFor={fieldId} className="text-[13px] font-medium text-ink">{t("templateImport.linkLabel")}</label>
           <div className="mt-1.5 flex gap-2">
-            <input id={fieldId} dir="auto" autoFocus value={url} onChange={(event) => setUrl(event.target.value)} inputMode="url" spellCheck={false}
+            <input id={fieldId} dir="auto" autoFocus value={url} onChange={(event) => { setUrl(event.target.value); setGiteaToken(""); }} disabled={busy !== null} inputMode="url" spellCheck={false}
               className={cn(SETTINGS_INPUT, "min-w-0 flex-1")} />
             <button type="submit" className="ui-button ui-button-md" disabled={!url.trim() || busy !== null}>
               {busy === "preview" && spinner}{t("templateImport.open")}
             </button>
           </div>
+          {canUseGiteaToken && (
+            <div className="mt-3">
+              <label htmlFor={tokenId} className="text-[13px] font-medium text-ink">{t("templateImport.giteaToken")}</label>
+              <input id={tokenId} type="password" autoComplete="off" value={giteaToken} disabled={busy !== null} maxLength={200}
+                onChange={(event) => setGiteaToken(event.target.value)} className={cn(SETTINGS_INPUT, "mt-1.5 w-full")} />
+            </div>
+          )}
           <div className="mt-3 flex items-center gap-2 text-[13px] text-ink-secondary">
             <span>{t("templateImport.or")}</span>
             <button type="button" data-import-folder className="ui-button ui-button-md" onClick={() => void chooseFolder()} disabled={busy !== null}>

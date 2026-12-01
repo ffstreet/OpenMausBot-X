@@ -37,7 +37,7 @@ export const publishTemplate = (id: string, author?: string) =>
   api<TemplateCard>(`/api/share/${encodeURIComponent(id)}/publish`, post(author === undefined ? {} : { author }));
 export const deleteTemplate = (id: string) => api<{ ok: true }>(`/api/share/${encodeURIComponent(id)}`, { method: "DELETE" });
 
-export type ImportSource = { url: string } | { path: string } | { files: Record<string, string> } | { library: string };
+export type ImportSource = { url: string; giteaToken?: string } | { path: string } | { files: Record<string, string> } | { library: string };
 
 /** A Team Cloud's own templates, for its owner and admins. */
 export const teamTemplates = () => api<{ team: string; templates: TeamTemplate[] }>("/api/share/library");

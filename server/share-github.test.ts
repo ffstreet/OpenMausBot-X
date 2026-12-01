@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 
 import { canonicalJson, parsePackageDocument } from "../shared/package-format.ts";
 import { writeShareFolder } from "../shared/share-folder.ts";
+import { provideGithubSignIn } from "./github/token.ts";
+import { readSignedInGithubFolder, repoFolderOf } from "./share-github-repo.ts";
 import { fetchGithubTemplate, githubTemplateSource } from "./share-github.ts";
 import { fetchLibraryTeam, TEAM_LIBRARY_RAW_ROOT } from "./team-library.ts";
 
@@ -29,7 +31,7 @@ describe("GitHub template links", () => {
     expect(githubTemplateSource("https://github.com/acme/teams/tree/3f81576/teams/sales-desk")).toEqual({
       kind: "folders", folders: [{ base: `${RAW}/acme/teams/3f81576/teams/sales-desk`, names: ["bot.md", "team.md"] }],
     });
-    expect(githubTemplateSource("https://github.com/acme/teams")).toMatchObject({ kind: "folders", folders: [{ base: `${RAW}/acme/teams/main` }, { base: `${RAW}/acme/teams/master` }] });
+    expect(githubTemplateSource("https://github.com/acme/teams")).toMatchObject({ kind: "folders", folders: [{ base: `${RAW}/acme/teams/HEAD` }, { base: `${RAW}/acme/teams/main` }, { base: `${RAW}/acme/teams/master` }] });
     expect(githubTemplateSource("https://github.com/acme/teams/blob/main/teams/helper/bot.md")).toEqual({
       kind: "folders", folders: [{ base: `${RAW}/acme/teams/main/teams/helper`, names: ["bot.md"] }],
     });
@@ -98,6 +100,33 @@ describe("GitHub template links", () => {
   it("refuses a file larger than the cap even when GitHub doesn't say its size", async () => {
     const { fetcher } = stubGithub(`${RAW}/acme/big/main`, { "team.md": "x".repeat(1_100_000) });
     await expect(fetchGithubTemplate("https://github.com/acme/big/blob/main/team.md", fetcher)).rejects.toThrow(/larger than 4 MB/);
+  });
+
+  it("reads the named files of a private template on GitHub's authenticated API", async () => {
+    const files = writeShareFolder(team, "department");
+    const path = "/repos/acme/teams/contents/templates/中文 Team/";
+    const seen: string[] = [];
+    const access = "fixture_token";
+    provideGithubSignIn({ token: async () => access, reportAuthFailure: () => {}, signedIn: () => true });
+    try {
+      const at = repoFolderOf("https://github.com/acme/teams/tree/feature%2Ftemplates/templates/%E4%B8%AD%E6%96%87%20Team")!;
+      const fetched = await readSignedInGithubFolder(at, async (input, init) => {
+        const url = new URL(input.toString());
+        expect(url.origin).toBe("https://api.github.com");
+        expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${access}`);
+        expect(url.searchParams.get("ref")).toBe("feature/templates");
+        expect(init?.redirect).toBe("error");
+        const filename = decodeURIComponent(url.pathname).slice(path.length);
+        seen.push(filename);
+        const value = files[filename];
+        if (value === undefined) return new Response(null, { status: 404 });
+        return new Response(typeof value === "string" ? value : Buffer.from(value));
+      });
+      expect(fetched).toMatchObject({ kind: "package", scope: "department" });
+      expect(seen.sort()).toEqual(["bot.md", ...Object.keys(files).filter((name) => name !== "README.md")].sort());
+    } finally {
+      provideGithubSignIn(null);
+    }
   });
 
   it("reads a gallery team from its template folder when the catalog names one", async () => {
