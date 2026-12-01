@@ -35,12 +35,12 @@ process.env.OMB_COMPANION_DIR = join(home, ".openmausbot-companion");
 // Product code follows navigator.language; pin it so English assertions do not depend on the host locale.
 Object.defineProperty(globalThis.navigator, "language", { value: "en", configurable: true });
 
-// Windows will not remove a directory holding an open SQLite database: close it before the reset.
-const { closeMessageDb } = await import("../message-db.ts");
-afterEach(closeMessageDb);
+// happy-dom transforms imports as client code. Only the Node suites open the server's SQLite database.
+const closeMessageDb = "document" in globalThis ? undefined : (await import("../message-db.ts")).closeMessageDb;
+if (closeMessageDb) afterEach(closeMessageDb);
 
 // Windows holds a live process's cwd, and a just-killed CLI lets go a beat after the kill returns.
 afterAll(async () => {
-  closeMessageDb();
+  closeMessageDb?.();
   await removeTempDir(home);
 });
