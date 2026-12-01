@@ -152,7 +152,8 @@ export const Transcript = memo(function Transcript({
   const showThreads = useShowThreads();
   const showToolCalls = showToolCallsEnabled(config);
   const reactor = useReactor();
-  const canReact = useCanReact(group.threadId); const teammatePeers = useTeammates().peers;
+  const canReadWrite = useCanReact(group.threadId); const frozen = group.tasks?.some((task) => task.threadId === group.threadId && task.conversationMove?.paused === "deleted");
+  const canReact = canReadWrite && !frozen; const teammatePeers = useTeammates().peers;
   const memberOf = (id?: string) => members.find((b) => b.id === id), speakingNow = roomThreadSpeakerId(group, group.threadId);
   const messages = useLiveTranscriptLayout(group.threadId, saved, transcript, useMemo(() => roomLiveSpeaker(members, speakingNow), [members, speakingNow]));
   const folds = useMemo(() => roomTurnFolds(messages), [messages, locale]);
@@ -178,7 +179,7 @@ export const Transcript = memo(function Transcript({
   }, [transcript, retryableIndex]);
   const liveTools = useLiveToolIds(transcript, { busy: roomBusy, turnStartedAt: group.turnStartedAt });
   const retryRoom = useCallback(() => {
-    if (!retryRequest || roomBusy) return;
+    if (!retryRequest || roomBusy || frozen) return;
     dispatch({
       type: "sendGroup",
       groupId: group.id,
@@ -187,7 +188,7 @@ export const Transcript = memo(function Transcript({
       mode: retryRequest.mode,
       ...(retryRequest.replyToId ? { replyToId: retryRequest.replyToId } : {}),
     });
-  }, [dispatch, group.id, group.threadId, retryRequest, roomBusy]);
+  }, [dispatch, group.id, group.threadId, retryRequest, roomBusy, frozen]);
   const focusedId = focus && !focus.consumed && focus.threadId === group.threadId ? focus.messageId : null;
   const lookups = useMemo(() => transcriptLookups(allMessages, transcript), [allMessages, transcript]);
   const latestUser = transcript.findLast((message) => message.role === "user");
@@ -224,7 +225,7 @@ export const Transcript = memo(function Transcript({
     }
   }, [dispatch, group.id, group.threadId, roomBusy]);
   const textRow = (message: Message, emerging: boolean, eager: boolean) => {
-    const versions = !group.dm && message.parentId !== undefined ? lookups.editVersions(message) : undefined;
+    const versions = !group.dm && !frozen && message.parentId !== undefined ? lookups.editVersions(message) : undefined;
     return <RoomTextMessage groupId={group.id} threadId={group.threadId} dm={Boolean(group.dm)} pinned={group.pinnedMessageId === message.id} working={roomBusy}
       message={message} members={members} replyTarget={lookups.replyTarget(message)}
       onEdit={message.id === editId ? submitEdit : undefined}

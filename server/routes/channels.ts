@@ -56,7 +56,7 @@ export interface ChannelRouteDeps {
   runOwners?: RouteRunOwners;
   runActor?(auth: RequestAuth): Actor;
   store: Pick<Store,
-    | "group" | "groupTaskByThread" | "bot" | "switchGroupTask" | "patchGroupTask" | "patchGroup" | "markGroupThreadUnread" | "messagesFor" | "groupTasks" | "deleteGroupTasks" | "deleteGroup"
+    | "group" | "groupTopicPause" | "groupTaskByThread" | "bot" | "switchGroupTask" | "patchGroupTask" | "patchGroup" | "markGroupThreadUnread" | "messagesFor" | "groupTasks" | "deleteGroupTasks" | "deleteGroup"
     | "createGroupTask" | "forkGroupTask" | "appendMessage" | "activePath" | "setActiveLeaf">;
   cfg: Pick<AppConfig, "budgets">;
   /** What people's lines are called in this conversation (replies.ts PersonName). */
@@ -173,6 +173,11 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
     const own = (group: WireGroup) => deps.groupFor?.(auth, group) ?? group;
     let m: RegExpMatchArray | null = null;
     const routines = deps.routines();
+    const addressedRoom = /^\/api\/groups\/([\w-]+)(?:\/|$)/.exec(path)?.[1];
+    if (addressedRoom && store.group(addressedRoom)?.historyArchive &&
+        method !== "GET" && !(method === "POST" && /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+$/.test(path)) && !path.endsWith("/read")) {
+      return json(res, 409, { error: "This conversation is read-only." });
+    }
 
     m = path.match(/^\/api\/groups\/([\w-]+)\/tasks\/([\w-]+)\/forks$/);
     if (m && method === "POST") {
@@ -433,6 +438,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (groupThreadIsWorking(group.id, threadId) || phoneSecretSubmissions.hasThread(threadId)) {
         return json(res, 409, { error: "wait for the current turn before switching versions" });
       }
+      if (store.groupTopicPause(group.id, threadId) === "deleted") return json(res, 409, { error: "This conversation is read-only." });
       const activeLeafId = typeof body?.messageId === "string" ? store.setActiveLeaf(threadId, body.messageId) : null;
       if (!activeLeafId) return json(res, 404, { error: "no such message" });
       return json(res, 200, { activeLeafId });
@@ -475,6 +481,9 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (!ownsThread) {
         return json(res, 409, { error: "the channel switched tasks before it could receive the message" });
       }
+      if (store.groupTopicPause(group.id, threadId)) return json(res, 409, { error: "The bot bound to this topic is unavailable." });
+      const bound = store.groupTaskByThread(group.id, threadId)?.conversationMove;
+      if (bound && channelMode !== "chat") return json(res, 409, { error: "A moved topic has one reply bot." });
       if (body.editedMessageId !== undefined) {
         if (channelMode !== "chat" || body.pointed != null || typeof body.editedMessageId !== "string") {
           return json(res, 400, { error: "an edited message must be a plain chat line" });
@@ -536,6 +545,15 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         sendId ? `group:${group.id}:${threadId}:${sendId}` : undefined,
         sendFingerprint(text, replyTo?.id, channelMode),
         async () => {
+          const current = store.group(group.id);
+          if (!current) throw Object.assign(new Error("no such group"), { status: 404 });
+          const ownsTarget = current.threadId === threadId || store.groupTasks(current.id).some((task) => task.threadId === threadId);
+          if (!ownsTarget) {
+            throw Object.assign(new Error("no such thread in channel"), {
+              status: 404,
+            });
+          }
+          if (deps.threadShown?.(auth, threadId) === false) throw Object.assign(new Error("no such conversation"), { status: 404 });
           if (sendId) {
             if (cancelledChatFollowup("channel", group.id, threadId, sendId)) {
               throw Object.assign(new Error("this queued sendId was cancelled; send a new message to try again"), { status: 409 });
@@ -560,14 +578,6 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               }
               return { ok: true as const, queued: true as const, queueId: queued.id, threadId };
             }
-          }
-          const current = store.group(group.id);
-          if (!current) throw Object.assign(new Error("no such group"), { status: 404 });
-          const ownsTarget = current.threadId === threadId || store.groupTasks(current.id).some((task) => task.threadId === threadId);
-          if (!ownsTarget) {
-            throw Object.assign(new Error("no such thread in channel"), {
-              status: 404,
-            });
           }
           const members = current.memberIds.map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot));
           // A new pick only (a retry above keeps its receipt): every page bot must still be here and free to answer.

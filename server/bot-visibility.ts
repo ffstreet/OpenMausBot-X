@@ -169,15 +169,16 @@ export interface VisibilityBot extends AccessBot {
   threadId: string;
   section?: string;
   avatarUrl?: string | null;
-  tasks?: ReadonlyArray<{ threadId: string }>;
+  tasks?: ReadonlyArray<{ threadId: string; conversationMove?: unknown }>;
 }
 
 export interface VisibilityGroup {
+  historyArchive?: true;
   id: string;
   threadId: string;
   memberIds: readonly string[];
   section?: string;
-  tasks?: ReadonlyArray<{ threadId: string }>;
+  tasks?: ReadonlyArray<{ threadId: string; conversationMove?: unknown }>;
   /** The narrowest audience the room has had: a bot leaving never widens it, only an admin's explicit reset. */
   audienceFloor?: unknown;
 }
@@ -192,6 +193,7 @@ export class VisibleSet {
   private readonly ownerOf: (threadId: string) => ThreadOwner | undefined;
   private readonly audiences: ThreadAudiences | null;
   private threads: Map<string, ThreadOwner> | null = null;
+  private readonly privateMoves = new Set<string>();
   private readonly botMemo = new Map<string, boolean>();
 
   constructor(
@@ -203,9 +205,13 @@ export class VisibleSet {
   ) {
     this.viewer = viewer;
     this.audiences = audiences ?? null;
+    if (!this.audiences && viewer.kind === "member") {
+      for (const bot of bots) for (const task of bot.tasks ?? []) if (task.conversationMove) this.privateMoves.add(task.threadId);
+      for (const group of groups) if (group.historyArchive) this.privateMoves.add(group.threadId);
+    }
     // On a Team Cloud nobody's view is everything, an admin's included: each conversation has its own audience.
     this.everything = this.audiences === null && (viewer.kind === "all" ||
-      (!bots.some((bot) => isRestricted(bot.visibility)) && !groups.some((group) => isRestricted(group.audienceFloor))));
+      (this.privateMoves.size === 0 && !bots.some((bot) => isRestricted(bot.visibility)) && !groups.some((group) => isRestricted(group.audienceFloor))));
     this.ownerOf = ownerOf ?? ((threadId) => this.indexedOwner(threadId));
     if (this.everything) return;
     for (const bot of bots) this.bots.set(bot.id, bot);
@@ -246,11 +252,14 @@ export class VisibleSet {
 
   group(id: string): boolean {
     if (this.everything) return true;
-    if (this.viewer.kind === "all") return !this.groups.get(id)?.memberIds.some((member) => !this.bot(member));
     const group = this.groups.get(id);
+    if (group?.historyArchive) return this.viewer.kind === "all" && this.audienceShows(group.threadId);
+    if (this.viewer.kind === "all") return !group?.memberIds.some((member) => !this.bot(member));
     if (!group) return false;
     const members = group.memberIds.filter((member) => this.bots.has(member));
-    return members.length > 0 && members.every((member) => this.bot(member)) && viewerSees(this.viewer, group.audienceFloor);
+    const holdsHistory = group.tasks?.some((task) => task.conversationMove) === true;
+    return (members.length > 0 || (group.memberIds.length === 0 && holdsHistory)) &&
+      members.every((member) => this.bot(member)) && viewerSees(this.viewer, group.audienceFloor);
   }
 
   /** A conversation's unread mark and read line as this viewer read it; the task as it is where everyone reads alike. */
@@ -260,13 +269,14 @@ export class VisibleSet {
 
   /** Conversations have audiences of their own (a Team Cloud): a bot's tasks are then filtered one by one. */
   get filtersThreads(): boolean {
-    return this.audiences !== null;
+    return this.audiences !== null || this.privateMoves.size > 0;
   }
 
   /** An unknown thread is not visible to a member; on a Team Cloud another person's conversation is visible to nobody,
    * an admin included. */
   thread(threadId: string): boolean {
     if (this.everything) return true;
+    if (this.privateMoves.has(threadId)) return false;
     const owner = this.ownerOf(threadId);
     // An admin reads what no bot or room holds (a deleted conversation's records) unless it was someone else's.
     if (!owner) return this.viewer.kind === "all" && this.audienceShows(threadId);

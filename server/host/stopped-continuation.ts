@@ -147,6 +147,9 @@ export function createStoppedContinuationRoute(deps: {
       return conflict("the bot that stopped is no longer available here");
     }
     const roomTask = group ? store.groupTaskByThread(group.id, threadId) : null;
+    if (roomTask?.conversationMove && roomTask.conversationMove.botId !== botId) {
+      return conflict("this topic replies through a different bot");
+    }
     if (roomTask?.closedAt !== undefined || (roomTask ?? store.taskByThread(botId, threadId))?.archivedAt !== undefined) {
       return conflict("open this conversation before continuing its stopped turn");
     }

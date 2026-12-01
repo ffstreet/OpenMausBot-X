@@ -162,7 +162,7 @@ export interface Message extends Pick<import("../../shared/wire").WireMessage, "
 
 export type GroupDefaultResponder = import("../../shared/wire").GroupDefaultResponder;
 
-export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chiefAbsent" | "farMembers" | "turnsPerMember"> {
+export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chiefAbsent" | "farMembers" | "turnsPerMember" | "historyArchive"> {
   usage?: GroupThreadUsage | null;
   id: string;
   threadId: string;
@@ -194,7 +194,7 @@ export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chie
 }
 
 export interface GroupTask extends RoomExecutionSettings {
-  threadId: string;
+  threadId: string; conversationMove?: import("../../shared/wire").ConversationMove;
   unread?: boolean;
   lastReadMessageId?: string;
   origin?: import("../../shared/wire").ForkOrigin;
@@ -219,7 +219,7 @@ export interface ModelSelection {
   variant?: string;
 }
 
-export interface Task extends Pick<WireTask, "remoteDesktopId" | "heldUnread" | "botApi" | "outside" | "nextCwd" | "private" | "shared" | "sharedWith" | "setupRequest" | "inbox" | "openAsks" | "askedBy" | "handoff"> {
+export interface Task extends Pick<WireTask, "conversationMove" | "remoteDesktopId" | "heldUnread" | "botApi" | "outside" | "nextCwd" | "private" | "shared" | "sharedWith" | "setupRequest" | "inbox" | "openAsks" | "askedBy" | "handoff"> {
   waitingForTeammates?: boolean; sharedChat?: true;
   threadId: string;
   origin?: import("../../shared/wire").ForkOrigin;

@@ -263,7 +263,8 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         if (!messageReferencesFile(messageText, href)) {
           return json(res, 403, { error: "that bot message does not link to this file" });
         }
-        const senderId = directBot?.id ?? message.from?.botId;
+        const moved = directBot && store.taskByThread(directBot.id, threadId)?.conversationMove;
+        const senderId = moved ? message.from?.botId ?? directBot.id : directBot?.id ?? message.from?.botId;
         // Membership is not consulted: removing a bot must not break files it already shared.
         if (!senderId) {
           return json(res, 403, { error: "the file's bot author could not be verified" });

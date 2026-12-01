@@ -15,8 +15,8 @@ export function useRoomTopicExecution(group?: Group, members?: Bot[], startsThre
   const owner = useOwnerOrAdmin(Boolean(group && !group.dm && !startsThread));
   const [openedThread, setOpenedThread] = useState<string>();
   const task = group?.tasks?.find((item) => item.threadId === group.threadId);
-  const member = members?.find((bot) => !bot.id.startsWith("link-") && !bot.hidden);
-  if (owner !== true || startsThread || !group || group.dm || !task || !member) return {};
+  const member = members?.find((bot) => !bot.id.startsWith("link-") && !bot.hidden && (!task?.conversationMove || task.conversationMove.botId === bot.id));
+  if (owner !== true || startsThread || !group || group.dm || !task || !member || task.conversationMove?.paused === "deleted") return {};
   const item: SidebarMenuItem = {
     key: "room-topic-execution",
     label: t("room.execution.title"),

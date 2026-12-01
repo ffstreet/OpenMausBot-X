@@ -27,20 +27,20 @@ export function collectThreadRefs(
   const refs: ThreadRefCandidate[] = [];
   for (const bot of bots) {
     for (const task of bot.tasks ?? []) {
-      refs.push({ botId: bot.id, botName: bot.name, threadId: task.threadId, title: task.title, activeAt: task.createdAt });
+      refs.push({ botId: bot.id, botName: bot.name, threadId: task.threadId, title: task.title, activeAt: task.createdAt, previousOwners: task.conversationMove?.previousOwners });
     }
   }
   for (const group of groups) {
     if (group.dm) continue;
     for (const task of group.tasks ?? []) {
-      refs.push({ botId: group.id, botName: group.name, threadId: task.threadId, title: task.title, activeAt: task.createdAt });
+      refs.push({ botId: group.id, botName: group.name, threadId: task.threadId, title: task.title, activeAt: task.createdAt, previousOwners: task.conversationMove?.previousOwners });
     }
   }
   return refs;
 }
 
 const signatureOf = (refs: ThreadRefCandidate[]) =>
-  refs.map((ref) => `${ref.botId}\u0000${ref.threadId}\u0000${ref.title}\u0000${ref.activeAt ?? ""}\u0000${ref.botName}`).join("\u0001");
+  refs.map((ref) => `${ref.botId}\u0000${ref.threadId}\u0000${ref.title}\u0000${ref.activeAt ?? ""}\u0000${ref.botName}\u0000${ref.previousOwners?.join("\u0000") ?? ""}`).join("\u0001");
 
 export function ThreadRefsProvider({ children }: { children: ReactNode }) {
   const { state } = useStore();

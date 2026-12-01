@@ -144,6 +144,17 @@ describe("openChatLink", () => {
     ]);
   });
 
+  it("uses a recorded former owner to open an original link after a move", async () => {
+    const dispatch = vi.fn();
+    const previousOwners = ["former-bot"];
+    const current = await state();
+    current.groups = [{ ...room, tasks: [{ ...room.tasks![0]!, conversationMove: {
+      botId: "scout", botName: "Scout", botColor: "green", revision: "move-id", movedFrom: "former-bot", previousOwners,
+    } }] }];
+    expect(openChatLink(dispatch, "openmausbot://thread/standup-1?bot=former-bot", current, true)).toBe(true);
+    expect(actions(dispatch)).toEqual([{ type: "select", id: "standup" }, { type: "revealThread", threadId: "standup-1" }]);
+  });
+
   it("opens a room's thread too", async () => {
     const dispatch = vi.fn();
     expect(openChatLink(dispatch, "openmausbot://thread/standup-1?bot=standup", await state(), true)).toBe(true);

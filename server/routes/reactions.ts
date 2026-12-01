@@ -8,6 +8,7 @@ export interface ReactionRouteDeps {
   react(input: {
     auth: RequestAuth; threadId: string; messageId: string; emoji: Reaction; reactor: Reactor; on?: boolean;
   }): Promise<{ message: Message; delivery: ReactionDelivery }>;
+  readOnly?(threadId: string): boolean;
   /** Who is reacting, from their session alone: a request body never names them. */
   reactorFor(auth: RequestAuth): Reactor;
   cloudGuestSendRefusal(auth: RequestAuth, threadId: string): string | null;
@@ -21,6 +22,7 @@ export function createReactionRoutes(deps: ReactionRouteDeps): RouteHandler {
     const emoji = normalizeReaction(body?.emoji);
     if (!emoji) return json(res, 400, { error: `emoji must be one of ${REACTIONS.join(" ")}` });
     if (body.on !== undefined && typeof body.on !== "boolean") return json(res, 400, { error: "on must be true or false" });
+    if (deps.readOnly?.(m[1])) return json(res, 409, { error: "This conversation is read-only." });
     const notYours = deps.cloudGuestSendRefusal(auth, m[1]);
     if (notYours) return json(res, 403, { error: notYours });
     try {

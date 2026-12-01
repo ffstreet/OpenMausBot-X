@@ -6,6 +6,7 @@ export interface ThreadRefCandidate {
   threadId: string;
   title: string;
   activeAt?: number;
+  previousOwners?: readonly string[];
 }
 
 export interface ResolvedThreadRef {
@@ -225,8 +226,10 @@ export function resolveThreadRefAddress(
   const pinned = address.botId ? candidates.filter((thread) => thread.botId === address.botId) : [];
   if (pinned.length === 1) return { ...pinned[0], title: pinned[0].title.trim(), ambiguous: false };
   if (pinned.length > 1) return pick(pinned, currentBotId);
-  // A pinned owner missing from the visible threads is a dead reference; never fall through to another bot's thread.
-  if (address.botId) return null;
+  if (address.botId) {
+    const moved = candidates.filter((thread) => thread.previousOwners?.includes(address.botId!));
+    return moved.length === 1 ? { ...moved[0]!, title: moved[0]!.title.trim(), ambiguous: false } : null;
+  }
   return pick(candidates, currentBotId);
 }
 

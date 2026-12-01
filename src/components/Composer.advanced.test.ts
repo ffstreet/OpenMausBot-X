@@ -2,7 +2,7 @@
 // Advanced mode's composer on a wider screen: the field on its own line, then one quiet footer row with a + that holds
 // every tool, the model, chips only for what this conversation changes, and on the right Context, the mic and one round
 // button that calls, or sends while there is something to send.
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,7 @@ import { BOT_BUTTON, botButtonTone } from "@/lib/bot-button";
 const fixture = vi.hoisted(() => ({
   agentsMcp: true,
   dispatch: vi.fn(),
+  moveApi: vi.fn(),
   call: null as Record<string, unknown> | null,
   groupCall: null as Record<string, unknown> | null,
   model: null as Record<string, unknown> | null,
@@ -22,7 +23,8 @@ const fixture = vi.hoisted(() => ({
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
-  return { ...original, useStore: () => ({
+  return { ...original, api: (path: string, options?: RequestInit) => path.endsWith("/move")
+    ? fixture.moveApi(path, options) : original.api(path, options), useStore: () => ({
     state: { ...original.initialState, config: fixture.config ?? original.initialState.config, bots: [bot, peer], instances: [{
       instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: fixture.agentsMcp },
     }] },
@@ -120,6 +122,24 @@ describe("the Advanced composer in a bot chat", () => {
     expect(fixture.model).toMatchObject({ bot: { threadId: room.threadId, modelSelection: { instanceId: "" } } });
   });
 
+  it("shows the destination, reply bot and access before confirming a conversation move", async () => {
+    fixture.moveApi.mockResolvedValueOnce({ sourceId: bot.id, direction: "room", revision: null,
+      targets: [{ id: room.id, name: room.name }], responder: { id: bot.id, name: bot.name } });
+    fixture.moveApi.mockResolvedValueOnce({ threadId: bot.threadId, ownerId: room.id });
+    render({ bot });
+    openPlus();
+    await act(async () => { item("move-conversation")!.click(); });
+    expect(fixture.moveApi).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("select")?.selectedOptions[0]?.textContent).toBe(room.name);
+    expect(container.textContent).toContain("Reply bot: Atlas");
+    expect(container.textContent).toContain("People who can read Launch planning can see the full conversation and its attachments.");
+    const confirm = [...container.querySelectorAll("button")].find((button) => button.textContent === "Move conversation");
+    await act(async () => { confirm?.click(); });
+    expect(fixture.moveApi).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fixture.moveApi.mock.calls[1]![1].body)).toMatchObject({ sourceId: bot.id, targetId: room.id, revision: null });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "switchGroupTask", groupId: room.id, threadId: bot.threadId });
+  });
+
   it("puts the field on its own line above one footer row, on the floating surface", () => {
     render({ bot });
     expect(classes('[data-tour="composer"]')).toEqual(expect.arrayContaining(["rounded-[18px]", "bg-composer", "ring-[0.5px]", "composer-shell", "shadow-(--shadow-composer)"]));
@@ -154,7 +174,7 @@ describe("the Advanced composer in a bot chat", () => {
   it("holds attach, Work until done, Teach a task, where it works, the approval level and the call mode in the +", () => {
     render({ bot });
     openPlus();
-    expect(keys()).toEqual(["attach", "goal", "teach", "place", "approval", "call:turns", "call:live"]);
+    expect(keys()).toEqual(["attach", "goal", "teach", "place", "move-conversation", "approval", "call:turns", "call:live"]);
     expect(item("approval")!.textContent).toContain("Before Atlas acts");
     expect(item("place")!.textContent).toContain("Works on");
   });
@@ -248,7 +268,7 @@ describe("the Advanced composer in a room", () => {
     expect(container.querySelector("[data-test-model]")).toBeNull();
     expect(fixture.groupCall).toBeNull();
     openPlus();
-    expect(keys()).toEqual(["attach", "goal", "teach"]);
+    expect(keys()).toEqual(["attach", "goal", "teach", "move-conversation"]);
     expect(item("goal")!.textContent).toBe("Finish together");
     restoreComposerDraft(`group:${room.id}:${room.threadId}`, { text: "hello room", attachments: [] });
     render({ group: room, members: [bot, peer] });

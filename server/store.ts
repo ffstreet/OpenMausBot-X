@@ -1,3 +1,4 @@
+import { archiveMovedConversations, changeConversationOwner, conversationCwd, fillDirectMessageAuthors, groupTopicPause } from "./conversation-moves.ts";
 import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
@@ -232,6 +233,7 @@ export class Store {
     this.initialLanguage = initialLanguage;
     this.personName = personName;
     mkdirSync(DATA_DIR, { recursive: true });
+    this.registry.recoverMove();
     // An unreadable bots.json must never read as "every member was deleted".
     let botsLoaded = false;
     try {
@@ -721,6 +723,25 @@ export class Store {
     return this.groups.find(
       (group) => group.threadId === threadId || group.tasks?.some((task) => task.threadId === threadId),
     );
+  }
+
+  groupTopicPause(groupId: string, threadId: string): "left" | "deleted" | undefined {
+    return groupTopicPause(this.group(groupId), threadId, (botId) => Boolean(this.bot(botId)));
+  }
+
+  moveConversation(threadId: string, bot: BotRecord, group: GroupRecord, intoRoom: boolean, revision: string): void {
+    const task = intoRoom ? this.taskByThread(bot.id, threadId) : this.groupTaskByThread(group.id, threadId);
+    if (!task) throw new Error("Conversation no longer belongs to its source.");
+    const cwd = conversationCwd(task, bot, group, intoRoom, this.initialLanguage);
+    this.keepMessageFolders(threadId, cwd.history); if (intoRoom) fillDirectMessageAuthors(this.messagesFor(threadId), threadId, bot);
+    const { nextBot, nextGroup } = changeConversationOwner(task, bot, group, intoRoom ? "room" : "private", cwd.current, revision, this.mirrorActiveTask);
+    nextBot.unread = nextBot.tasks?.some(taskCountsAsBotUnread) ?? false;
+    this.registry.move(this.bots.map((item) => item === bot ? nextBot : item), this.groups.map((item) => item === group ? nextGroup : item));
+    Object.assign(bot, nextBot);
+    Object.assign(group, nextGroup);
+    this.activities.refresh(bot);
+    this.emit({ type: "bot", botId: bot.id });
+    this.emit({ type: "group", groupId: group.id });
   }
 
   createGroup(
@@ -1362,7 +1383,10 @@ export class Store {
     const bot = this.own(id);
     if (!bot) return false;
     if (bot.defaultBot) throw Object.assign(new Error(defaultBotRefusal(bot.name)), { status: 409 });
-    let nextBots = this.bots.filter((b) => b.id !== id); this.threadsGoing([bot.threadId, ...(bot.tasks ?? []).map((t) => t.threadId)]);
+    const archives = archiveMovedConversations(bot);
+    const kept = new Set(archives.map((group) => group.threadId));
+    const doomed = [...new Set([bot.threadId, ...(bot.tasks ?? []).map((t) => t.threadId)])].filter((threadId) => !kept.has(threadId));
+    let nextBots = this.bots.filter((b) => b.id !== id); this.threadsGoing(doomed);
     if (setupRequest) {
       const chief = this.own(setupRequest.botId);
       if (!chief || chief.id === id || setupRequest.deletion?.botId !== id) throw new Error("The reviewed deletion no longer has a valid owner");
@@ -1372,7 +1396,10 @@ export class Store {
       nextBots = nextBots.map((candidate) => candidate.id === chief.id ? { ...candidate, lastTeamSetupReceipt } : candidate);
     }
     // Persist removal before deleting data: a failed save must leave the bot recoverable.
-    this.registry.deleteOwner({ kind: "bot", id }, () => this.saveBots(nextBots));
+    if (archives.length) {
+      this.registry.move(nextBots, [...archives, ...this.groups]);
+      this.groups = [...archives, ...this.groups];
+    } else this.registry.deleteOwner({ kind: "bot", id }, () => this.saveBots(nextBots));
     this.bots = nextBots;
     this.activities.delete(id);
     const rooms = this.groups.filter((g) => !g.dm && g.memberIds.includes(id));
@@ -1384,11 +1411,9 @@ export class Store {
     if (rooms.length) {
       try { this.saveGroups(); } catch (error) { console.warn("store: room cleanup will retry on restart", error); }
     }
-    for (const threadId of new Set([bot.threadId, ...(bot.tasks ?? []).map((t) => t.threadId)])) {
-      this.deleteThreadRecord(threadId);
-    }
+    for (const threadId of doomed) this.deleteThreadRecord(threadId);
     try {
-      rmSync(workspaceDir(id), { recursive: true, force: true });
+      if (!this.groups.some((group) => group.tasks?.some((task) => task.conversationMove?.botId === id))) rmSync(workspaceDir(id), { recursive: true, force: true });
     } catch {}
     try {
       rmSync(journalFile(id), { force: true });
@@ -1400,7 +1425,7 @@ export class Store {
     } catch {}
     removeBotFolder(id);
     this.emit({ type: "bot.deleted", botId: id });
-    for (const g of rooms) this.emit({ type: "group", groupId: g.id });
+    for (const g of [...rooms, ...archives, ...this.groups.filter((group) => !rooms.includes(group) && !archives.includes(group) && group.tasks?.some((task) => task.conversationMove?.botId === id))]) this.emit({ type: "group", groupId: g.id });
     return true;
   }
   /** A bot's saved main thread, after saving the one `keep` names for it: no save of its own, it goes with the bot's next one. */ keepMainThread(id: string, keep: (chosen?: string) => string | undefined): string | undefined { const saved = (record?: BotRecord | null) => (record?.mainThreadKept?.id && record.mainThreadKept.under === record.mainThreadChoice ? record.mainThreadKept.id : record?.mainThreadChoice), bot = this.own(id); if (bot?.mainThreadKept && bot.mainThreadKept.under !== bot.mainThreadChoice) { delete bot.mainThreadKept; saveRegistryFor("bots.json", "a main thread saved under an older choice", () => this.saveBotThread(id, undefined, "pass")); } const next = bot && keep(saved(bot)); if (!bot || !next) return saved(this.bot(id)); this.registry.changedInPlace({ kind: "bot", id }); bot.mainThreadKept = { id: next, under: bot.mainThreadChoice }; return next; }

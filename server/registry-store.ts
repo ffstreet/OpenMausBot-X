@@ -3,10 +3,10 @@
 // layout keeps everything in bots.json and groups.json, each rewritten whole for any change: temp file, fsync, rename,
 // owner-only, skipped when the text is unchanged. A layout that keeps threads as rows can write one row where this one
 // writes a whole file, behind the same calls.
-import { chmodSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
-import { OwnedFile } from "./atomic.ts";
+import { OwnedFile, writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { BotsText } from "./bots-text.ts";
 import { batchSaves, saveLater, saveSoon, supersedeLaterSave } from "./save-batch.ts";
@@ -14,6 +14,9 @@ import type { BotRecord, GroupRecord } from "./store.ts";
 
 export const BOTS_FILE = join(DATA_DIR, "bots.json");
 export const GROUPS_FILE = join(DATA_DIR, "groups.json");
+
+const MOVE_FILE = join(DATA_DIR, "conversation-move.json");
+type RegistryMove = { bots: string; groups: string };
 
 export type RegistryOwner = { kind: "bot" | "group"; id: string };
 
@@ -50,6 +53,9 @@ export interface RegistryStore {
   changedInPlace(owner: RegistryOwner): void;
   /** An owner and all its threads leave the registry; `write` saves the list without it, synced, before it returns. */
   deleteOwner(owner: RegistryOwner, write: () => void): void;
+  /** Recover or commit one change spanning both ownership registries. */
+  recoverMove(): void;
+  move(bots: readonly BotRecord[], groups: readonly GroupRecord[]): void;
   /** Saves asked for with "pass" while `run` runs are written once when it returns: one transaction in a row layout. */
   batch<T>(run: () => T): T;
 }
@@ -104,6 +110,34 @@ export class JsonRegistry implements RegistryStore {
   /** A narrowed text was written since the last whole one. */
   private narrowedSinceWhole = false;
 
+  private pendingMove?: RegistryMove;
+
+  recoverMove(): void {
+    try { this.pendingMove = JSON.parse(readFileSync(MOVE_FILE, "utf8")) as RegistryMove; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    this.checkpointMove();
+  }
+
+  move(bots: readonly BotRecord[], groups: readonly GroupRecord[]): void {
+    this.checkpointMove();
+    const change = { bots: JSON.stringify(persistedBots(bots)), groups: JSON.stringify(persistedGroups(groups)) };
+    writeFileAtomic(MOVE_FILE, JSON.stringify(change), { mode: 0o600 });
+    this.pendingMove = change;
+    try { this.checkpointMove(); }
+    catch (error) { console.error("store: conversation move checkpoint will retry", error); }
+  }
+
+  private checkpointMove(): void {
+    if (!this.pendingMove) return;
+    this.botsFile.write(this.pendingMove.bots);
+    this.groupsFile.write(this.pendingMove.groups);
+    unlinkSync(MOVE_FILE);
+    this.pendingMove = undefined;
+    this.botsText.forget();
+    supersedeLaterSave(BOTS_FILE);
+    supersedeLaterSave(WHOLE_PASS);
+  }
+
   loadBots(): BotRecord[] {
     tightenRegistryFile(BOTS_FILE);
     supersedeLaterSave(BOTS_FILE); // the file is read afresh, so a write still waiting has nothing left to add
@@ -121,6 +155,7 @@ export class JsonRegistry implements RegistryStore {
   }
 
   writeBots(bots: readonly BotRecord[], current: boolean): void {
+    this.checkpointMove();
     const narrow = this.narrowing && current && this.botsText.canNarrow(bots);
     this.narrowing = false; // one narrowed write per request; any other save made during it (by a listener) is whole
     const { text, commit } = this.botsText.build(bots, narrow);
@@ -140,6 +175,7 @@ export class JsonRegistry implements RegistryStore {
   }
 
   writeGroups(groups: readonly GroupRecord[]): void {
+    this.checkpointMove();
     this.groupsFile.write(JSON.stringify(persistedGroups(groups)));
   }
 

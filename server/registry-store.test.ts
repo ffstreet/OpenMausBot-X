@@ -1,10 +1,11 @@
-import { mkdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
-import { BOTS_FILE, JsonRegistry, persistedBots, type RegistryStore } from "./registry-store.ts";
+import { BOTS_FILE, GROUPS_FILE, JsonRegistry, persistedBots, type RegistryStore } from "./registry-store.ts";
 import { flushLaterSaves } from "./save-batch.ts";
-import type { BotRecord } from "./store.ts";
+import type { BotRecord, GroupRecord } from "./store.ts";
 
 const bot = (id: string) => ({ id, name: id, busy: true, activity: "working", tasks: [
   { threadId: `${id}-t`, busy: true, activity: "working", turnStartedAt: 1, pinned: false },
@@ -33,6 +34,31 @@ describe("the JSON registry: today's bots.json and groups.json behind the regist
     registry.writeBots([bot("a")], true);
     expect(statSync(BOTS_FILE).ino, "the same text is not written again").toBe(first.ino);
     expect(new JsonRegistry().loadBots()).toEqual(persistedBots([bot("a")]));
+  });
+
+  it("recovers a move interrupted between writing the source and destination registries", () => {
+    const registry = new JsonRegistry();
+    registry.writeBots([bot("a")], true);
+    const group = { id: "g", threadId: "a-t", tasks: [{ threadId: "a-t" }] } as GroupRecord;
+    mkdirSync(GROUPS_FILE);
+    const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      registry.move([{ ...bot("a"), tasks: [] }], [group]);
+      expect(reported).toHaveBeenCalledOnce();
+      expect(existsSync(join(DATA_DIR, "conversation-move.json"))).toBe(true);
+      expect(registry.loadBots()[0]?.tasks).toEqual([]);
+      rmSync(GROUPS_FILE, { recursive: true });
+      const restarted = new JsonRegistry();
+      restarted.recoverMove();
+      expect(restarted.loadBots()[0]?.tasks).toEqual([]);
+      expect(restarted.loadGroups()).toEqual([group]);
+      expect(existsSync(join(DATA_DIR, "conversation-move.json"))).toBe(false);
+      restarted.writeBots([bot("b")], true);
+      restarted.recoverMove();
+      expect(restarted.loadBots()[0]?.id).toBe("b");
+    } finally {
+      reported.mockRestore();
+    }
   });
 
   it("writes a thread change at once, at the end of the running batch, or a bounded moment later", () => {

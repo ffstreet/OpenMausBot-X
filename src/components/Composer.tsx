@@ -46,7 +46,7 @@ import { takePointedChips } from "@/lib/pointed-chips";
 import { openPageFor } from "@/lib/open-page";
 import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citations";
 import { ComposerAdvancedTools } from "./ComposerAdvancedTools";
-import { useRoomTopicExecution } from "./RoomTopicExecution";
+import { useConversationMove } from "./ConversationMove"; import { useRoomTopicExecution } from "./RoomTopicExecution";
 import { approvalModeFor } from "../../shared/approval-mode";
 import { useOnCall } from "@/lib/call";
 import { isLiveCallRunning, useLiveMedia } from "@/lib/live-call-media";
@@ -138,6 +138,8 @@ export function Composer({
 }) {
   const bot = profile ? currentTaskBot(profile) : undefined;
   const roomExecution = useRoomTopicExecution(group, members, Boolean(onSendGroup));
+  const move = useConversationMove(onSendGroup || group?.dm ? undefined : group ?? bot, Boolean(group));
+  const extraItems = [roomExecution.item, move.item].filter((item) => item !== undefined);
   const locked = Boolean(bot?.awaitingThreadSnapshot);
   const state = useStoreSelector((s) => ({ instances: s.instances, config: s.config, queued: s.pendingQueued[group?.threadId ?? bot?.threadId ?? ""] }), sameFields), dispatch = useStoreDispatch(), store = useStoreRef(), bots = useStoreSelector((s) => s.bots, sameDrawnBots);
   const { threads, currentBotId } = useThreadRefs();
@@ -307,7 +309,8 @@ export function Composer({
     const route = roomRouteForComposer(message, members ?? [], group, picks.ids(message));
     return route.ambiguous || (route.responders.length > 0 && route.responders.every(botSupportsImages));
   };
-  const typedGoalText = !group?.dm ? goalTextFromComposer(text) : null;
+  const fixedResponder = group?.tasks?.find((task) => task.threadId === group.threadId)?.conversationMove;
+  const typedGoalText = !group?.dm && !fixedResponder ? goalTextFromComposer(text) : null;
   const effectiveText = typedGoalText ?? text;
   // A room's threads are managed from the room, and a blank New thread has no conversation to act on yet.
   const threadCommandAvailable = !group && Boolean(composerTask);
@@ -317,7 +320,7 @@ export function Composer({
     clearText: () => { stopDictation(); editText(""); picks.clear(); setCaret(0); },
     onCleared: () => { editText(""); setAttachments([]); picks.clear(); setCaret(0); setDismissedSlashAt(null); onConsumeReply?.(); setChannelMode("chat"); },
   });
-  const effectiveChannelMode = typedGoalText !== null ? "goal" : channelMode;
+  const effectiveChannelMode = fixedResponder ? "chat" : typedGoalText !== null ? "goal" : channelMode;
   const engineSupportsImages = imageTargetsSupport(effectiveText, effectiveChannelMode);
 
   const slash = composerSlashTrigger(text, caret);
@@ -727,7 +730,7 @@ export function Composer({
     }
     setChannelMode((current) => current === "goal" ? "chat" : "goal");
   };
-  const goal = !group?.dm ? { on: effectiveChannelMode === "goal", onToggle: toggleGoal, solo: !group } : undefined;
+  const goal = !group?.dm && !fixedResponder ? { on: effectiveChannelMode === "goal", onToggle: toggleGoal, solo: !group } : undefined;
 
   return (
     <div className={cn("pointer-events-none relative px-4", simpleDock ? "pb-4" : "pb-3")}>
@@ -785,7 +788,7 @@ export function Composer({
           }}
           onEdit={locked ? undefined : editQueued}
         /><TeamAudienceLabel bot={bot} group={group} />
-        {roomExecution.panel}
+        {roomExecution.panel}{move.panel}
         <div className="relative">
           {/* Plain canvas behind the composer and the strip below it, so the transcript ends at the composer
               with no fade. Simple mode starts it at the composer's top edge, Advanced at its middle. */}
@@ -804,7 +807,7 @@ export function Composer({
               approval={approvalChoice && modeBot && { name: modeBot.name, choice: approvalChoice }}
               callBotId={bot && !group ? bot.id : undefined}
               place={place}
-              extraItems={roomExecution.item ? [roomExecution.item] : undefined}
+              extraItems={extraItems.length ? extraItems : undefined}
             />
           </div>
         )}
@@ -825,7 +828,7 @@ export function Composer({
           {!locked && simpleDock && (
             <div className="flex items-center gap-1 shrink-0">
               <ComposerPlusMenu onAttach={() => fileInput.current?.click()} goal={goal} teach={canLearn ? teachTask : undefined}
-                extraItems={roomExecution.item ? [roomExecution.item] : undefined} />
+                extraItems={extraItems.length ? extraItems : undefined} />
               {/* Simple mode shows a mode's chip only while it is on, so a choice made in the + menu or the bot panel stays in view. */}
               {goal?.on && <GoalToggle {...goal} />}
               {approvalChoice && profile && bot && approvalModeFor(bot) !== approvalModeFor(profile) && <ApprovalChip choice={approvalChoice} />}
@@ -948,7 +951,7 @@ export function Composer({
             <ComposerAdvancedTools profile={profile} bot={modeBot} task={composerTask} locked={locked} remoteClient={remoteClient}
               onAttach={() => fileInput.current?.click()} goal={goal} teach={canLearn ? teachTask : undefined} approval={approvalChoice}
               callBotId={callShown && bot && !group && !placed ? bot.id : undefined}
-              onPin={pinPlace} extraItems={roomExecution.item ? [roomExecution.item] : undefined} />
+              onPin={pinPlace} extraItems={extraItems.length ? extraItems : undefined} />
           )}
           <div data-composer-actions className={cn("flex items-center", simpleDock ? "gap-2" : "gap-1", stacked && "ms-auto")}>
           {!locked && <ComposerTurnControls threadId={threadId} messages={messages} mayAct={state.config?.team ? mayAct : undefined}
