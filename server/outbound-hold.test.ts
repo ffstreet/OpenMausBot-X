@@ -35,14 +35,9 @@ function setup(bot: HoldBot) {
       appended.push({ threadId, message: row });
       return row;
     },
-    bot: (id: string) => (id === bot.id ? bot : undefined),
     messagesFor: (threadId: string) => appended.filter((entry) => entry.threadId === threadId).map((entry) => entry.message),
     patchMessage: (threadId: string, messageId: string, patch: Record<string, unknown>) => {
       patches.push({ threadId, messageId, patch });
-      return null;
-    },
-    setActivity: (_botId: string, value: string) => {
-      activity.push(`bot:${value}`);
       return null;
     },
     setTaskActivity: (_botId: string, _threadId: string, value: string) => {
@@ -58,7 +53,6 @@ function setup(bot: HoldBot) {
     outboundRequests,
     holdMs: 1_000,
     connectorThread: () => ({ group: undefined }),
-    activeGroupTurnForBot: () => null,
     notify: (notification) => notified.push(notification),
   };
   const input = { bot, threadId: "t1", tool: "GMAIL_SEND_EMAIL", calls, opaque: false, fullAccess: false };

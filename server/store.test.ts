@@ -2273,6 +2273,21 @@ describe("Store bot activity state", () => {
     expect(seen).toEqual(["bot", "bot"]);
   });
 
+  it("keeps each room's approval and busy state when a sibling room settles", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    store.setRoomActivity(bot.id, "first-room", "waiting-on-you");
+    store.setRoomActivity(bot.id, "second-room", "working");
+    expect(store.bot(bot.id)).toMatchObject({ activity: "waiting-on-you", busy: true });
+
+    store.setRoomActivity(bot.id, "second-room", "idle");
+    expect(store.roomActivity(bot.id, "first-room")).toBe("waiting-on-you");
+    expect(store.bot(bot.id)).toMatchObject({ activity: "waiting-on-you", busy: true });
+
+    store.setRoomActivity(bot.id, "first-room", "idle");
+    expect(store.bot(bot.id)).toMatchObject({ activity: "idle", busy: false });
+  });
+
   it("neither activity nor busy survives a restart", () => {
     const store = new Store(selection);
     const bot = store.createBot();

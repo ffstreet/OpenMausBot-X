@@ -9,6 +9,7 @@ import { PEER_ACCESS_HELP } from "./peer-roster.ts";
 import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 async function withRooms(test: (f: any) => Promise<void>) {
   const session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true });
@@ -252,7 +253,9 @@ it("receipts a retried duplicate of a failed hand-off as failed, not queued behi
 }), 45_000);
 
 it("keeps a busy recipient queued and rejects a recipient whose audience changed before dispatch", () => withRooms(async f => {
-  f.plan[f.target.id].delayMs = 2000;
+  await f.api("/api/config", { threads: { maxConcurrentPerBot: 1 } }, "PATCH");
+  const gateFile = join(f.session.info.dataDir, "busy-recipient.gate");
+  f.plan[f.target.id].gateFile = gateFile;
   f.savePlan();
   await f.cli("send", "--bot", f.target.id, "--text", "Independent direct task");
   await f.start();
@@ -261,8 +264,9 @@ it("keeps a busy recipient queued and rejects a recipient whose audience changed
   expect((await f.wait()).status).toBe("settled");
   expect(f.nodes().find((n: any) => n.parentId).status).toBe("failed");
   expect(await f.messages(f.destination.activeTaskId)).toEqual([]);
+  writeFileSync(gateFile, "release");
   await f.cli("wait", "--bot", f.target.id, "--timeout", "15");
-}), 45_000);
+}), hostTimeout(45_000));
 
 it("stops awaiting on Stop in the source room, and stop means stop: the running downstream turn ends too, and nothing resumes the room", () => withRooms(async f => {
   f.plan[f.target.id].delayMs = 10_000;
@@ -286,11 +290,14 @@ it("stops awaiting on Stop in the source room, and stop means stop: the running 
 }), 45_000);
 
 it("pins a busy destination's task even when its active task changes", () => withRooms(async f => {
-  f.plan[f.target.id].delayMs = 1500;
+  await f.api("/api/config", { threads: { maxConcurrentPerBot: 1 } }, "PATCH");
+  const gateFile = join(f.session.info.dataDir, "pinned-destination.gate");
+  f.plan[f.target.id].gateFile = gateFile;
   f.savePlan(); await f.cli("send", "--bot", f.target.id, "--text", "Independent work");
   await f.start();
   await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.status, { timeout: 10_000 }).toBe("queued");
   const created = await f.tool("create_task", { target_type: "channel", target_id: f.destination.id, title: "Unrelated conversation" });
+  writeFileSync(gateFile, "release");
   expect((await f.wait()).status).toBe("settled");
   const nodes = f.nodes(); expect(nodes.find((n: any) => n.parentId).threadId).toBe(f.destination.activeTaskId);
   expect((await f.messages(f.destination.activeTaskId)).some((m: any) => m.text === "Built CSV")).toBe(true);
@@ -298,7 +305,7 @@ it("pins a busy destination's task even when its active task changes", () => wit
   expect(current.threadId).not.toBe(f.destination.activeTaskId);
   expect(await f.messages(current.threadId)).toEqual([]);
   expect(created.success).toBe(true);
-}), 45_000);
+}), hostTimeout(45_000));
 it("consults multiple existing members and returns once, with no discussion prerequisite or new room settings", () => withRooms(async f => {
   await jobsTakeTurns(f);
   const reviewer = (await f.cli("new-bot", "--name", "Reviewer", "--section", "A")).bot;
@@ -348,13 +355,17 @@ it.each([false, true])("retains reports behind compact receipts for later turns,
 }), 45_000);
 
 it("waits for busy peers and then completes without the user relaying messages", () => withRooms(async f => {
-  f.plan[f.target.id].delayMs = 1500;
+  await f.api("/api/config", { threads: { maxConcurrentPerBot: 1 } }, "PATCH");
+  const gateFile = join(f.session.info.dataDir, "busy-peer.gate");
+  f.plan[f.target.id].gateFile = gateFile;
   f.savePlan(); await f.cli("send", "--bot", f.target.id, "--text", "Independent work");
   await f.start();
+  await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.status, { timeout: 10_000 }).toBe("queued");
+  writeFileSync(gateFile, "release");
   expect((await f.wait()).status).toBe("settled");
   expect(f.nodes().every((n: any) => n.status === "completed")).toBe(true);
   expect((await f.messages(f.source.activeTaskId)).some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
-}), 45_000);
+}), hostTimeout(45_000));
 
 it.each([
   ["a name nobody has in a bot_ids slot", false],

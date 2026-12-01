@@ -348,11 +348,10 @@ person.
 
 ### Parallel threads in one room
 
-A room's threads run side by side; turns stay serial within a thread, and a
-member works one thread at a time (`server/room-member-lock.ts`): a member
-asked in several threads finishes one, then takes the next, and no waiting
-thread is skipped because they all woke on the same release. Stop reaches only
-its own thread.
+A member can work in multiple room threads at the same time. Room turns and
+private turns count toward the same per-bot limit. A member at capacity waits
+until a slot opens. The bot's main private chat retains reserved access. Turns
+stay serial within each room thread, and Stop targets that thread.
 
 ```sh
 pnpm exec vitest run server/room-member-lock.test.ts server/room-parallel-threads.e2e.test.ts src/lib/room-threads.test.ts

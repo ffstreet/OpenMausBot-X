@@ -1,3 +1,5 @@
+import { markGroupThreadUnreadAfterTurn } from "../group-task-state.ts";
+import type { RoomMemberLock } from "../room-member-lock.ts";
 import type { GroupRecord, Store } from "../store.ts";
 import type { StoppedContinuation } from "./stopped-continuation.ts";
 
@@ -5,9 +7,10 @@ type Speaker = { botId: string; name: string; color: string; since?: number };
 type Operation = { threadId: string; cancelled: boolean };
 
 export function roomWorkState(
-  store: Pick<Store, "group" | "groupTasks">,
-  speakers: ReadonlyMap<string, Speaker>,
+  store: Pick<Store, "group" | "groupTasks" | "patchGroup" | "markGroupThreadUnread" | "groupTaskByThread" | "patchGroupTask" | "setRoomActivity">,
+  speakers: Map<string, Speaker>,
   operations: ReadonlyMap<string, ReadonlySet<Operation>>,
+  lock: Pick<RoomMemberLock, "threads">,
 ) {
   function groupThreadIsWorking(groupId: string, threadId: string): boolean {
     if (speakers.has(threadId)) return true;
@@ -33,9 +36,23 @@ export function roomWorkState(
     return Boolean(group.busyBotId) || Boolean(operations.get(group.id)?.size);
   }
 
-  return { groupThreadIsWorking, activeGroupSpeaker, groupIsWorking };
-}
+  function roomMemberThreads(botId: string): Set<string> {
+    const threads = new Set(lock.threads(botId));
+    for (const [threadId, speaker] of speakers) {
+      if (speaker.botId === botId) threads.add(threadId);
+    }
+    return threads;
+  }
 
+  function settleRoomSpeaker(groupId: string | undefined, threadId: string, speaker?: { botId: string }): void {
+    if (!speaker || speakers.get(threadId) !== speaker) return;
+    speakers.delete(threadId);
+    if (groupId) markGroupThreadUnreadAfterTurn(store, groupId, threadId, activeGroupSpeaker(groupId)?.botId ?? null);
+    store.setRoomActivity(speaker.botId, threadId, "idle");
+  }
+
+  return { groupThreadIsWorking, activeGroupSpeaker, groupIsWorking, roomMemberThreads, settleRoomSpeaker };
+}
 
 export function queueStoppedRoomTurn<Operation extends { requestMessageId?: string }>(
   checkpoint: StoppedContinuation,

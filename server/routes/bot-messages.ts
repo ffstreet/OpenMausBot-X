@@ -93,7 +93,7 @@ export interface BotMessageRouteDeps {
   threadBusy(botId: string, threadId: string): boolean;
   botAtThreadCapacity(botId: string): boolean;
   parksBehindCoordination(botId: string, threadId: string): boolean;
-  activeGroupTurnForBot(botId: string): { group: GroupRecord; threadId: string } | null;
+  activeGroupTurnForBot(botId: string, threadId?: string): { group: GroupRecord; threadId: string } | null;
   runningTurnInstance(bot: BotRecord | null | undefined, threadId: string): RunningInstance;
   engineSteersImages(instance: RunningInstance | undefined): boolean;
   resolveReplyTarget(threadId: string, value: unknown): Message | undefined;
@@ -870,22 +870,21 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         await routines!.cancelRun(routineRun.id);
         return json(res, 200, { ok: true });
       }
-      const instance = registry.get((botForThread(bot.id, expectedThreadId ?? bot.threadId) ?? bot).modelSelection.instanceId);
-      const busyGroup = activeGroupTurnForBot(bot.id);
+      const busyGroup = activeGroupTurnForBot(bot.id, expectedThreadId);
+      const otherRoom = !busyGroup && activeGroupTurnForBot(bot.id);
       if (busyGroup) {
-        if (expectedThreadId !== undefined && busyGroup.threadId !== expectedThreadId) {
-          return json(res, 409, userError("serverError.chat.busyInRoom", { room: busyGroup.group.name }));
-        }
+        if (!stopReachesLiveTurn(turnId, liveTurn(busyGroup.threadId))) return json(res, 200, { ok: true, outcome: "already-stopped" });
         if (stopRefused(busyGroup.threadId)) return;
+        const instance = runningTurnInstance(bot, busyGroup.threadId);
         cancelGroupTurnOperations(busyGroup.group.id, busyGroup.threadId);
         revokeInternalCapabilitiesForThread(busyGroup.threadId);
         await instance?.adapter.interruptTurn(busyGroup.threadId).catch(() => {});
         closeOpenApprovals(busyGroup.threadId);
         return json(res, 200, { ok: true });
       }
+      if (otherRoom) return json(res, 409, userError("serverError.chat.busyInRoom", { room: otherRoom.group.name }));
       if (
         expectedThreadId !== undefined &&
-        !busyGroup &&
         bot.threadId !== expectedThreadId &&
         directClaim?.threadId !== expectedThreadId
       ) {
