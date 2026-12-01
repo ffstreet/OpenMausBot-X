@@ -137,12 +137,15 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     const row = (threadId: string) => `[data-feed-thread="${threadId}"]`;
     const menuItem = (label: string) => `[...[...document.querySelectorAll('[data-thread-overlay]')].at(-1)?.querySelectorAll('button') ?? []].find((button) => button.textContent.includes(${JSON.stringify(label)}))`;
     const tasks = async () => ((await api("GET", "/api/bots")).groups as Array<{ id: string; tasks: Array<{ threadId: string; title: string; pinned?: boolean; archivedAt?: number }> }>).find((group) => group.id === room.id)!.tasks;
-    const [, logos] = await evaluate("[...document.querySelectorAll('[data-feed-thread]')].map((item) => item.getAttribute('data-feed-thread'))") as string[];
+    const feedOrder = () => evaluate("[...document.querySelectorAll('[data-feed-thread]')].map((item) => item.getAttribute('data-feed-thread'))") as Promise<string[]>;
+    const chronological = await feedOrder();
+    const logos = chronological[1]!;
     await evaluate(`document.querySelector('${row(logos!)} button[aria-expanded]').click(); true`);
     await until(() => evaluate(`Boolean(${menuItem("Pin")})`), "the row's menu");
     await evaluate(`${menuItem("Pin")}.click(); true`);
     await until(async () => (await tasks()).find((task) => task.threadId === logos)?.pinned === true, "the thread to be pinned");
     await until(() => evaluate(`Boolean(document.querySelector('${row(logos!)} [data-feed-pinned]'))`), "the pin on its row");
+    expect(await feedOrder()).toEqual([logos, ...chronological.filter((threadId) => threadId !== logos)]);
 
     await evaluate(`document.querySelector('${row(logos!)} button[aria-expanded]').click(); true`);
     await until(() => evaluate(`Boolean(${menuItem("Archive")})`), "the row's menu again");
@@ -154,6 +157,12 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     await until(() => evaluate(`Boolean(${menuItem("Unarchive")})`), "Unarchive in its menu");
     await evaluate(`${menuItem("Unarchive")}.click(); true`);
     await until(async () => (await tasks()).find((task) => task.threadId === logos)?.archivedAt === undefined, "the thread to come back");
+
+    await evaluate(`document.querySelector('${row(logos)} button[aria-expanded]').click(); true`);
+    await until(() => evaluate(`Boolean(${menuItem("Unpin")})`), "Unpin in its menu");
+    await evaluate(`${menuItem("Unpin")}.click(); true`);
+    await until(async () => (await tasks()).find((task) => task.threadId === logos)?.pinned === undefined, "the thread to be unpinned");
+    expect(await feedOrder()).toEqual(chronological);
 
     await evaluate(`document.querySelector('${row(logos!)} > button:first-child').click(); true`);
     await until(() => evaluate(`document.querySelector('[data-thread-panel]')?.getAttribute('data-thread-panel') === ${JSON.stringify(logos)}`), "the thread beside the feed");

@@ -61,8 +61,8 @@ function toRow(group: Group, { task, summary }: FeedThread, bots: readonly Bot[]
 const folds = (row: FeedRowData, openThread: string | null) =>
   Boolean(row.closedBy) && row.mark === null && !row.working && !row.pinned && row.threadId !== openThread;
 
-/** A room as one feed of its threads, oldest at the top and the newest last, nearest the composer, where a line starts a
- * new thread. A row opens its thread beside the feed; the room's current thread, which is everyone's, never moves. */
+/** A room as one feed of its threads. A line in the composer starts a new thread and a row opens its thread beside the
+ * feed without switching the room's current thread. */
 export function RoomFeedView({ group }: { group: Group }) {
   const dispatch = useStoreDispatch();
   const store = useStoreRef();

@@ -14,4 +14,17 @@ describe("the feed's threads", () => {
     expect(feedThreads(tasks, summaries).map((thread) => thread.task.threadId)).toEqual(["old", "new"]);
     expect(feedThreads(tasks, summaries, true).map((thread) => thread.task.threadId)).toEqual(["old", "put-away", "new"]);
   });
+
+  it("puts pinned threads first and restores chronological order when unpinned", () => {
+    const tasks = [task("old"), task("middle", { pinned: true }), task("new", { pinned: true }), task("archived", { archivedAt: 0, pinned: true })];
+    const summaries = [summary("new", 30), summary("archived", 40), summary("middle", 20), summary("old", 10)];
+    const order = (includeArchived = false) => feedThreads(tasks, summaries, includeArchived).map(({ task }) => task.threadId);
+
+    expect(order()).toEqual(["middle", "new", "old"]);
+    expect(order(true)).toEqual(["middle", "new", "archived", "old"]);
+
+    delete tasks[1]!.pinned;
+    delete tasks[2]!.pinned;
+    expect(order()).toEqual(["old", "middle", "new"]);
+  });
 });
