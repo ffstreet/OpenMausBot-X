@@ -159,12 +159,40 @@ export function RoomHeader({
       pins={pinnedPreview(group.messages, group.pinnedMessageId, t("room.aBot"), false)}
       triggerClassName="transition-colors hover:bg-ink/[0.06]"
       onJump={(messageId) => dispatch({ type: "focusMessage", threadId: group.threadId, messageId })}
-      onUnpin={remoteClient ? undefined : () => dispatch({ type: "patchGroup", groupId: group.id, patch: { pinnedMessageId: "" } })}
+      onUnpin={remoteClient || group.historyArchive ? undefined : () => dispatch({ type: "patchGroup", groupId: group.id, patch: { pinnedMessageId: "" } })}
     />
   );
   const membersLabel = members.length === 1
     ? t("room.members.ariaOne")
     : t("room.members.ariaMany", { count: members.length });
+  const find = (
+    <button
+      type="button"
+      onClick={onToggleFind}
+      aria-label={t("chat.find")}
+      aria-pressed={findOpen}
+      className={cn(
+        "flex size-9 items-center justify-center rounded-full transition-colors hover:bg-ink/[0.06]",
+        findOpen ? "text-accent" : "text-ink-secondary hover:text-ink",
+      )}
+      title={t("chat.findShortcut")}
+    >
+      <Search size={16} />
+    </button>
+  );
+  if (group.historyArchive) return (
+    <div {...headerDragProps} className="flex min-h-14 items-center justify-between gap-3 px-5 pl-14 md:pl-5">
+      <div className="min-w-0">
+        <h1 className="truncate text-[15px] font-semibold text-ink">{group.name}</h1>
+        <p className="truncate text-[12px] text-ink-secondary">{t("sidebar.section.deletedBotHistory")}</p>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {pinned}
+        {find}
+        <ExportTranscriptMenu title={group.name} messages={group.messages} isGroup />
+      </div>
+    </div>
+  );
   if (simple) {
     const more = members.length - SIMPLE_FACES;
     return (
@@ -238,19 +266,7 @@ export function RoomHeader({
         >
           {!feed && <ThreadPresenceFaces threadId={group.threadId} />}
           {!feed && pinned}
-          {!feed && <button
-            type="button"
-            onClick={onToggleFind}
-            aria-label={t("chat.find")}
-            aria-pressed={findOpen}
-            className={cn(
-              "flex size-9 items-center justify-center rounded-full transition-colors hover:bg-ink/[0.06]",
-              findOpen ? "text-accent" : "text-ink-secondary hover:text-ink",
-            )}
-            title={t("chat.findShortcut")}
-          >
-            <Search size={16} />
-          </button>}
+          {!feed && find}
           {!feed && <ExportTranscriptMenu
             title={group.name}
             messages={group.messages}

@@ -10,6 +10,7 @@ import { reorderNamesStable } from "../../shared/bot-order";
 export const PINNED_SECTION_ID = "builtin:pinned";
 export const UNREAD_SECTION_ID = "builtin:unread";
 export const CHANNELS_SECTION_ID = "builtin:channels";
+export const DELETED_BOT_HISTORY_SECTION_ID = "builtin:deleted-bot-history";
 export const BOT_CHATS_SECTION_ID = "builtin:bot-chats";
 export const BOTS_SECTION_ID = "builtin:bots";
 export const ATTENTION_SECTION_ID = "builtin:attention";
@@ -44,6 +45,7 @@ export type SidebarGroup = {
   id: string;
   section?: string;
   dm?: boolean;
+  historyArchive?: true;
 };
 
 function unique(values: string[]): string[] {
@@ -63,6 +65,7 @@ export function sidebarSectionLabel(id: SidebarSectionId): string {
   if (id === PINNED_SECTION_ID) return "Pinned";
   if (id === UNREAD_SECTION_ID) return "Unread";
   if (id === CHANNELS_SECTION_ID) return "Group chats";
+  if (id === DELETED_BOT_HISTORY_SECTION_ID) return t("sidebar.section.deletedBotHistory");
   if (id === BOT_CHATS_SECTION_ID) return "Bot threads";
   if (id === BOTS_SECTION_ID) return "Bots";
   return userSectionName(id) ?? id;
@@ -231,10 +234,11 @@ export function withUnreadSection(ids: SidebarSectionId[], shown: boolean): Side
 
 export function partitionSidebarGroups<T extends SidebarGroup>(groups: T[]) {
   const botChats = groups.filter((group) => Boolean(group.dm));
-  const rooms = groups.filter((group) => !group.dm);
+  const deletedBotHistory = groups.filter((group) => group.historyArchive);
+  const rooms = groups.filter((group) => !group.dm && !group.historyArchive);
   const sectionedRooms = rooms.filter((group) => Boolean(group.section));
   const unsectionedRooms = rooms.filter((group) => !group.section);
-  return { botChats, sectionedRooms, unsectionedRooms };
+  return { botChats, sectionedRooms, unsectionedRooms, deletedBotHistory };
 }
 
 export function orderedSidebarSections(

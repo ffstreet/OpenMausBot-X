@@ -155,11 +155,15 @@ it.skipIf(process.platform === "win32")("moves idle conversations in both direct
     await api("DELETE", directRoute);
     const archive = (await snapshot()).groups.find((room) => room.threadId === id);
     expect(archive).toMatchObject({ historyArchive: true, tasks: [{ conversationMove: { botId: alpha.id, paused: "deleted" } }] });
-    expect((await history(id)).some((line) => line.id === prior.id)).toBe(true);
+    expect((await history(id)).find((line) => line.id === prior.id)?.from?.botId).toBe(alpha.id);
+    const oldFile = await request("POST", `/api/threads/${id}/messages/${prior.id}/file`, { path: file });
+    expect(oldFile.status).toBe(200);
+    expect(await oldFile.text()).toBe("old report");
     expect(await (await downloadAttachment()).text()).toBe("attached evidence");
     await api("POST", `/api/groups/${archive!.id}/messages`, { threadId: id, text: "New message" }, 409);
     await api("POST", `/api/threads/${id}/messages/${prior.id}/reactions`, { emoji: "👍" }, 409);
     await history(id, token, 404);
+    expect((await downloadAttachment(token)).status).toBe(404);
     await api("DELETE", `/api/bots/${beta.id}`);
     expect(await topic(native)).toMatchObject({ conversationMove: { botId: beta.id, paused: "deleted" } });
     expect((await history(native)).some((line) => line.text === reply)).toBe(true);

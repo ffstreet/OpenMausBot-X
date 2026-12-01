@@ -104,6 +104,13 @@ describe("sidebar virtual sections", () => {
     expect(namedBotChats.section).toBe("Bot Chats");
   });
 
+  it("gives deleted bot histories one sidebar section even when the bot had a department", () => {
+    const history = { id: "history", historyArchive: true as const, section: "Work" };
+    const groups = partitionSidebarGroups([history, { id: "room", section: "Work" }]);
+    expect(groups.deletedBotHistory).toEqual([history]);
+    expect(groups.sectionedRooms).toEqual([{ id: "room", section: "Work" }]);
+  });
+
   it("keeps unpinned section Chiefs in their actual section", () => {
     const chief = { id: "chief", chiefOfStaff: true, section: "Work" };
     const parts = partitionSidebarBots([chief]);

@@ -155,6 +155,21 @@ describe("openChatLink", () => {
     expect(actions(dispatch)).toEqual([{ type: "select", id: "standup" }, { type: "revealThread", threadId: "standup-1" }]);
   });
 
+  it("opens the read-only history from links copied before or after moving to a private chat", async () => {
+    const current = await state();
+    current.bots = [ada];
+    const archived = { ...room.tasks![0]!, conversationMove: {
+      botId: "scout", botName: "Scout", botColor: "green" as const, revision: "archive", movedFrom: "scout",
+      previousOwners: ["standup", "scout"], paused: "deleted" as const,
+    } };
+    current.groups = [{ ...room, id: "history", historyArchive: true, memberIds: [], tasks: [archived] }];
+    for (const owner of ["standup", "scout"]) {
+      const dispatch = vi.fn();
+      expect(openChatLink(dispatch, `openmausbot://thread/standup-1?bot=${owner}`, current, true)).toBe(true);
+      expect(actions(dispatch)).toEqual([{ type: "select", id: "history" }, { type: "revealThread", threadId: "standup-1" }]);
+    }
+  });
+
   it("opens a room's thread too", async () => {
     const dispatch = vi.fn();
     expect(openChatLink(dispatch, "openmausbot://thread/standup-1?bot=standup", await state(), true)).toBe(true);

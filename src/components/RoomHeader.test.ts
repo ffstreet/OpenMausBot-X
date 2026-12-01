@@ -114,6 +114,19 @@ describe("the room header in Simple mode", () => {
     expect(header(markup)).not.toContain("data-room-name");
   });
 
+  it("labels a deleted bot’s history and leaves it readable", () => {
+    const archived = room({ name: "Planning history", memberIds: [], historyArchive: true, tasks: [{
+      threadId: "desk-thread", title: "Planning history", createdAt: 1,
+      conversationMove: { botId: "gone", botName: "Atlas", botColor: "green", revision: "archive", movedFrom: "gone",
+        previousOwners: ["gone"], paused: "deleted" },
+    }] });
+    const markup = view(archived);
+    expect(markup).toContain("Deleted bot history");
+    expect(markup).toContain("This history is read-only.");
+    expect(markup).toContain('aria-label="Find in conversation"');
+    expect(markup).not.toContain("data-room-faces");
+  });
+
   it("gives a room an older app left without setup the same calm header", () => {
     const markup = view(room({ setupCompletedAt: null, setupSkippedAt: null }));
     expect(header(markup)).toContain("data-room-name");

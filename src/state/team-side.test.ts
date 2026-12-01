@@ -110,6 +110,16 @@ describe("what each side of the sidebar lists", () => {
     expect(ids(view.groups)).toEqual(["room-1"]);
   });
 
+  it("lists a deleted bot’s history under Just me, even with no remaining bots", () => {
+    const archive = { ...room(), id: "archive", unread: true, historyArchive: true as const };
+    const groups = [room(), archive];
+    const me = teamSideView([], groups, ADA, "me");
+    expect(me.switchable).toBe(true);
+    expect(me.groups).toEqual([archive]);
+    expect(me.unread).toEqual({ me: true, team: false });
+    expect(ids(teamSideView([], groups, ADA, "team").groups)).toEqual(["room-1"]);
+  });
+
   it("shows nothing of a private chat in the Team list, and nothing of a shared one under Just me: not even the preview of the one on screen", () => {
     const privateOnScreen = scout([{ threadId: "ada-own", private: true, createdAt: 2 }], { threadId: "ada-own", messages: [{ id: "secret" }] });
     expect(teamSideView([privateOnScreen, mausbot()], [], ADA, "team").bots[0]!.messages).toEqual([]);

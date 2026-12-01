@@ -18,7 +18,8 @@ vi.mock("@/state/store", async (importOriginal) => {
   return { ...original, useStore: () => ({ state: { ...original.initialState, ...fixture.state }, dispatch: fixture.dispatch }) };
 });
 
-import { BotContextMenu, BotListItem, BotThreadList, botRowProps, GroupListItem, PinnedBotCircle, type BotRowProps } from "./Sidebar";
+import { BotContextMenu, BotListItem, BotThreadList, botRowProps, PinnedBotCircle, type BotRowProps } from "./Sidebar";
+import { GroupListItem } from "./SidebarGroupRow";
 import { SidebarBotActivity, sidebarBotActivityTasks } from "./SidebarBotActivity";
 import { forgetSearchDisclosuresForTests } from "@/lib/search-disclosure";
 import { noteTurnEvent, resetTurnLive } from "@/state/turn-status";
@@ -600,6 +601,25 @@ describe("bot-first sidebar", () => {
     const single = { ...bot, projects: [], tasks: [bot.tasks![0]], unread: false };
     const markup = renderToStaticMarkup(createElement(BotListItem, rowProps("comfortable", single, "last selected")));
     expect(markup).toContain('data-sidebar-thread-row="last-selected"');
+  });
+
+  it.each(densities)("opens a deleted bot’s conversation from its labelled history row (%s)", (density) => {
+    const group: Group = {
+      id: "deleted-history", threadId: "same-thread", name: "Planning", memberIds: [], historyArchive: true,
+      defaultResponder: { kind: "mentions" }, bulletin: "", unread: false, createdAt: 1, messages: [],
+      tasks: [{ threadId: "same-thread", title: "Planning", createdAt: 1, conversationMove: {
+        botId: "old-bot", botName: "Atlas", botColor: "green", movedFrom: "old-bot", revision: "archived",
+        previousOwners: ["old-bot", "old-room"], paused: "deleted",
+      } }],
+    };
+    fixture.state.groups = [group];
+    let tree: ReactNode;
+    function Capture() { tree = GroupListItem.type({ group, density }); return tree; }
+    const markup = renderToStaticMarkup(createElement(Capture));
+    expect(markup).toContain("History with Atlas");
+    expect(markup).not.toContain('aria-label="New thread"');
+    findElement(tree, "data-sidebar-group-row", group.id)?.props.onClick?.({} as MouseEvent);
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "select", id: group.id });
   });
 
   it("does not change group collaboration histories or creation", () => {

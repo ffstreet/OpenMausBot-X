@@ -12,7 +12,9 @@ export type TeamSide = "me" | "team";
 type SideTask = { threadId: string; private?: unknown; shared?: unknown; sharedChat?: unknown; unread?: boolean; routineRunId?: unknown; archivedAt?: unknown };
 type SharedBot = { yourAccess?: string; access?: BotAccess; visibility?: BotVisibility; createdBy?: string; reportsTo?: string; defaultBot?: { person?: string } };
 type SideBot = SharedBot & { id: string; threadId: string; tasks?: SideTask[]; hidden?: boolean; messages?: unknown[] };
-type SideGroup = { id: string; unread?: boolean };
+type SideGroup = { id: string; unread?: boolean; historyArchive?: true };
+
+export const roomSide = (group: Pick<SideGroup, "historyArchive">): TeamSide => group.historyArchive ? "me" : "team";
 
 /**
  * Security invariant: a conversation is "Just me" only when the server marked it private, or this page made it through
@@ -83,11 +85,12 @@ export function teamSideView<B extends SideBot, G extends SideGroup>(bots: B[], 
   const shown = bots.filter((bot) => !bot.hidden);
   const listed = (which: TeamSide) => shown.filter((bot) => botOnSide(bot, team, which));
   const me = listed("me"), shared = listed("team");
-  const switchable = me.length > 0 && shared.length + groups.length > 0;
-  const unreadOn = (which: TeamSide) => shown.some((bot) => tasksOfSide(bot, which).some(marksUnread)) || (which === "team" && groups.some((group) => Boolean(group.unread)));
+  const groupsOn = (which: TeamSide) => groups.filter((group) => roomSide(group) === which);
+  const switchable = me.length + groupsOn("me").length > 0 && shared.length + groupsOn("team").length > 0;
+  const unreadOn = (which: TeamSide) => shown.some((bot) => tasksOfSide(bot, which).some(marksUnread)) || groupsOn(which).some((group) => Boolean(group.unread));
   const unread = { me: unreadOn("me"), team: unreadOn("team") };
   if (!switchable) return { switchable, bots, groups, unread };
-  return { switchable, bots: (side === "me" ? me : shared).map((bot) => botForSide(bot, side)), groups: side === "team" ? groups : [], unread };
+  return { switchable, bots: (side === "me" ? me : shared).map((bot) => botForSide(bot, side)), groups: groupsOn(side), unread };
 }
 
 type SideStorage = Pick<Storage, "getItem" | "setItem">;

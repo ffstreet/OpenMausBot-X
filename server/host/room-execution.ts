@@ -7,12 +7,15 @@ import type { BotRecord } from "../store.ts";
 import { resolveSurface, type Destination } from "../surface.ts";
 import type { ThreadEngine } from "../thread-model.ts";
 
-export type RoomExecutionCheckpoint = {
+export type TurnExecutionCheckpoint = {
   modelSelection: ModelSelection;
   destination: Exclude<Destination, undefined> | null;
   surface?: Surface;
   remoteDesktopId?: string;
   teamComputerId?: string;
+  cloudBackend?: "box" | "vps";
+  browser?: boolean;
+  localConsentRequired?: boolean;
 };
 
 export function roomModelRefusal(selection: ModelSelection, engine: ThreadEngine | undefined): string | undefined {
@@ -31,15 +34,15 @@ export function sameRoomExecution(a: RoomExecutionSettings, b: RoomExecutionSett
   return a.surface === b?.surface && a.remoteDesktopId === b?.remoteDesktopId && sameModelSelection(a.modelSelection, b?.modelSelection);
 }
 
-export function roomComputerPlan(
-  bot: BotRecord, settings: RoomExecutionSettings, checkpoint: RoomExecutionCheckpoint | undefined,
+export function turnComputerPlan(
+  bot: BotRecord, settings: RoomExecutionSettings, checkpoint: TurnExecutionCheckpoint | undefined,
   instance: ProviderInstance, browserEnabled: boolean, teamComputerId: string | undefined,
 ) {
   const surface = checkpoint ? checkpoint.surface : settings.surface;
   const inherited = checkpoint ? checkpoint.teamComputerId : surface ? undefined : teamComputerId;
   const destination = checkpoint ? checkpoint.destination ?? undefined : inherited ? "cloud" : bot.computer;
   const caps = instance.adapter.capabilities;
-  const browserOn = browserEnabled && bot.browser !== false && caps.browserMcp === true;
+  const browserOn = checkpoint?.browser !== false && browserEnabled && bot.browser !== false && caps.browserMcp === true;
   const selected = surface ?? (checkpoint ? destination : undefined);
   if (selected && selected !== "off" && bot.computer === "off") throw new Error(`${bot.name}'s computer access is Off. Change the bot's settings to use this computer.`);
   if (inherited && inherited !== teamComputerId) throw new Error(`${bot.name}'s original team computer is no longer available to this turn.`);
@@ -55,6 +58,7 @@ export function roomComputerPlan(
   }
   const remoteDesktopId = checkpoint ? checkpoint.remoteDesktopId : surface ? settings.remoteDesktopId : bot.remoteDesktopId;
   const plan = resolveSurface({ destination, pinnedSurface: surface, browserOn });
+  if (checkpoint && !surface && destination === undefined) plan.computer = "off";
   if (checkpoint && plan.computer === "remote" && !remoteDesktopId) throw new Error("The remote desktop from the stopped turn is unavailable.");
   return { plan, destination, surface, remoteDesktopId, teamComputerId: inherited };
 }

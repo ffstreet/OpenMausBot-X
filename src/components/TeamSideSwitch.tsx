@@ -6,7 +6,7 @@ import { hiddenFromSidebar } from "@/lib/default-bot";
 import { t } from "@/lib/i18n";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { openBot, useStore, type AppState, type Bot, type Group } from "@/state/store";
-import { listedSide, setTeamSide, showTeamSide, sideOfThread, teamSide, teamSideView, useTeamSide, type TeamSide } from "@/state/team-side";
+import { listedSide, roomSide, setTeamSide, showTeamSide, sideOfThread, teamSide, teamSideView, useTeamSide, type TeamSide } from "@/state/team-side";
 import { useStoreSelector } from "@/state/store-select";
 import { markTeamPrivateChatsLineSaid, sharedChatAudience } from "./TeamPrivateChatsLine";
 
@@ -128,7 +128,7 @@ export function TeamAudienceLabel({ bot, group }: { bot?: Bot; group?: Group }) 
   const { team } = useTeamSide();
   noteStart(state, team);
   const teamName = state.config?.team?.name;
-  const readers: TeamSide | null = !team || !teamName ? null : group ? "team" : bot ? sideOfThread(bot, bot.threadId) : null;
+  const readers: TeamSide | null = !team || !teamName ? null : group ? roomSide(group) : bot ? sideOfThread(bot, bot.threadId) : null;
   const side: TeamSide | null = readers && bot && !group ? listedSide(bot, bot.threadId) : readers;
   const shown = group?.threadId ?? bot?.threadId;
   const person = team?.person;
@@ -151,7 +151,7 @@ export function TeamAudienceLabel({ bot, group }: { bot?: Bot; group?: Group }) 
     if (landing) openBot(dispatch, landing, showThreads);
     else showTeamSide(side, team);
   }, [team?.teamId, person, shown, side, bot?.switchingTo]);
-  if (!readers || !teamName) return null;
+  if (!readers || !teamName || group?.historyArchive) return null;
   const Icon = readers === "me" ? Lock : Users;
   const sharedWith = bot?.tasks?.find((task) => task.threadId === bot.threadId)?.sharedWith?.name;
   const label = readers === "me" ? t("team.privateHeader") : group ? t("teamSide.groupAudience") : sharedChatAudience(teamName, bot?.onlyPeopleAdded, sharedWith);

@@ -29,6 +29,7 @@ export const USER_ERROR = {
   "serverError.chat.askerGone": "the bot that asked this question is no longer available",
   "serverError.chat.routineElsewhere": "this bot is running a routine in another conversation",
   "serverError.chat.busyInRoom": "this bot is working in channel {room}",
+  "serverError.chat.stoppedTurnBotChanged": "This turn was stopped by a different bot. Send a new message to continue with this conversation’s reply bot.",
   "serverError.chat.answerSent": "That answer is already on its way.",
   "serverError.chat.savingCredential": "this task is securely saving a credential — try again when it finishes",
   "serverError.team.personalMove": "Moving a computer's bots, chats and logins goes to My Cloud only. Nothing personal comes into {team}.",

@@ -6,16 +6,32 @@ import type { GroupRecord, Message, Store } from "../store.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import { stoppedTurnRow, type PersonStops } from "../person-stops.ts";
 import type { UsageTrigger } from "../usage-ledger.ts";
+import { userError } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
-import type { RoomExecutionCheckpoint } from "./room-execution.ts";
+import type { TurnExecutionCheckpoint } from "./room-execution.ts";
 
 export type StoppedContinuation = {
   threadId: string;
   botId: string;
   requestMessageId: string;
   cwd: string | null;
-  roomExecution?: RoomExecutionCheckpoint;
+  execution?: TurnExecutionCheckpoint;
+  roomExecution?: TurnExecutionCheckpoint;
 };
+
+export function stoppedTurnExecution(checkpoint?: StoppedContinuation): TurnExecutionCheckpoint | undefined {
+  return checkpoint?.execution ?? checkpoint?.roomExecution;
+}
+
+export function stoppedDirectModel<T extends { modelSelection: ModelSelection }>(
+  bot: T, execution: TurnExecutionCheckpoint | undefined, needsAsk: (previous: ModelSelection, next: ModelSelection) => boolean,
+): T {
+  if (!execution) return bot;
+  if (needsAsk(bot.modelSelection, execution.modelSelection)) {
+    throw Object.assign(new Error("The bot's approval level is incompatible with the stopped turn's model."), { status: 409 });
+  }
+  return { ...bot, modelSelection: execution.modelSelection };
+}
 
 export class ActiveStopContinuations {
   #running = new Map<string, { checkpoint: StoppedContinuation; generation: string; turnId?: string; stopped?: true }>();
@@ -26,12 +42,17 @@ export class ActiveStopContinuations {
 
   dispatchDirect(
     threadId: string, botId: string, cwd: string | undefined, generation: string,
-    request: Message, automated: boolean, trigger: UsageTrigger | undefined, continuing?: StoppedContinuation,
+    request: Message, automated: boolean, trigger: UsageTrigger | undefined, execution: TurnExecutionCheckpoint, continuing?: StoppedContinuation,
   ): void {
     const own = !automated && !request.via && !request.relayed && !request.automated && !request.fromApp &&
       !request.peerAsk && (!trigger || trigger.kind === "user" || trigger.kind === "owner");
     const requestMessageId = continuing?.requestMessageId ?? (own ? request.id : undefined);
-    if (requestMessageId) this.dispatch({ threadId, botId, cwd: cwd ?? null, requestMessageId }, generation);
+    if (requestMessageId) this.dispatch({ threadId, botId, cwd: cwd ?? null, requestMessageId, execution }, generation);
+  }
+
+  modelFallback(threadId: string, generation: string, modelSelection: ModelSelection): void {
+    const active = this.#running.get(threadId);
+    if (active?.generation === generation && active.checkpoint.execution) active.checkpoint.execution.modelSelection = modelSelection;
   }
 
   started(threadId: string, turnId: string | undefined): void {
@@ -109,7 +130,7 @@ export function continuationPrompt(request: Message, messages: readonly Message[
 }
 
 export function createStoppedContinuationRoute(deps: {
-  store: Pick<Store, "activePath" | "messagesFor" | "patchMessage" | "groupByThread" | "groupTaskByThread" | "projectBotForTask" | "taskByThread" | "bot">;
+  store: Pick<Store, "activePath" | "messagesFor" | "patchMessage" | "groupByThread" | "groupTaskByThread" | "projectBotForTask" | "taskByThread" | "botByThread" | "bot">;
   visible(auth: RequestAuth, threadId: string): boolean;
   authorize(auth: RequestAuth, threadId: string, request: Message): string | null;
   busy(threadId: string): boolean;
@@ -142,13 +163,18 @@ export function createStoppedContinuationRoute(deps: {
     const { store } = deps;
     const { botId, cwd } = checkpoint;
     const group = store.groupByThread(threadId);
+    const roomTask = group ? store.groupTaskByThread(group.id, threadId) : null;
+    const bound = group ? roomTask?.conversationMove?.botId : store.botByThread(threadId)?.id;
+    if (bound && bound !== botId) {
+      return json(res, 409, { ...userError("serverError.chat.stoppedTurnBotChanged"), code: "stopped_turn_bot_changed" });
+    }
+    const execution = stoppedTurnExecution(checkpoint);
+    if (roomTask?.conversationMove && !execution) {
+      return conflict("This older stopped turn is missing its original model and computer. Send a new message to continue.");
+    }
     const bot = group ? store.bot(botId) : store.projectBotForTask(botId, threadId);
     if (!bot || bot.home || bot.hidden || (group && !group.memberIds.includes(botId))) {
       return conflict("the bot that stopped is no longer available here");
-    }
-    const roomTask = group ? store.groupTaskByThread(group.id, threadId) : null;
-    if (roomTask?.conversationMove && roomTask.conversationMove.botId !== botId) {
-      return conflict("this topic replies through a different bot");
     }
     if (roomTask?.closedAt !== undefined || (roomTask ?? store.taskByThread(botId, threadId))?.archivedAt !== undefined) {
       return conflict("open this conversation before continuing its stopped turn");
@@ -159,7 +185,7 @@ export function createStoppedContinuationRoute(deps: {
     if (deps.botHeld(botId) || (group && deps.roomHeld(group, botId))) return conflict("take the bot off hold before continuing");
     const folder = cwd ? validateBotCwd(cwd) : null;
     if (folder && !folder.ok) return conflict(folder.error);
-    if (cwd && !deps.modelWorksInFolder(checkpoint.roomExecution?.modelSelection ?? bot.modelSelection)) return conflict("the bot's current model cannot work in this turn's folder");
+    if (cwd && !deps.modelWorksInFolder(execution?.modelSelection ?? bot.modelSelection)) return conflict("the stopped turn's model cannot work in this turn's folder");
 
     const prompt = continuationPrompt(request, messages, stop);
     store.patchMessage(threadId, stopId, { canContinue: false });
