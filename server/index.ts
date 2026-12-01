@@ -9914,11 +9914,6 @@ async function runClaimedGroupMemberTurn(
 
   const worksInWorkspace = supportsWorkspaceFiles(instance.driverKind);
   const roomTask = store.groupTaskByThread(readyGroup.id, threadId);
-  const requiredFolder = operation?.stoppedContinuation ? operation.stoppedContinuation.cwd
-    : roomTask?.nextCwd ?? (roomTask?.pinnedCwd === undefined ? readyGroup.cwd : roomTask.pinnedCwd);
-  if (selectedModel && !worksInWorkspace && requiredFolder && !roomGuestConfined && !roomLinkLimited) {
-    throw new Error("The selected model cannot work in this topic's working folder. Choose a model with workspace access.");
-  }
   const workspace = worksInWorkspace ? ensureWorkspace(bot.id, appLanguage()) : undefined;
   if (workspace && !group.dm && operation?.newConversationTurn && !cardContinuation &&
       !operation.continuesRun && !roomLinkLimited && !keepsPrivateFolder(threadId, roomGuestConfined)) {
