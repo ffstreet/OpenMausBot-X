@@ -51,10 +51,11 @@ export function AppPage() {
           {window.ogb?.updater ? <UpdatesRow title={appVersionLine} />
             // On the app's own page with no updater (a package or store build), the version is live and says why
             // there is no button; only another place's page names This computer.
-            : ctx.home || ctx.client ? <SettingRow title={appVersionLine} subtitle={t("settings.updates.fromPackage")}>{null}</SettingRow>
+            : window.ogb?.forkDownloads ? <SettingRow title={appVersionLine}>{null}</SettingRow>
+              : ctx.home || ctx.client ? <SettingRow title={appVersionLine} subtitle={t("settings.updates.fromPackage")}>{null}</SettingRow>
               : <InertRow title={appVersionLine} reason={t("settings.inert.checkFromHere", { place: computer.name })}
                 control={<button type="button" className="ui-button" tabIndex={-1}>{t("settings.updates.check")}</button>} />}
-          {(window.ogb?.updater || ctx.home) && <DesktopUpdateChannelsRows />}
+          {(window.ogb?.updater || window.ogb?.forkDownloads || ctx.home) && <DesktopUpdateChannelsRows />}
         </SettingsRows>
       </SettingsGroup>
     )}

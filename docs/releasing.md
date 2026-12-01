@@ -241,6 +241,12 @@ Application signing identity on both hosts. Configure the electron-builder
 notarization credentials on the build hosts. The command verifies the
 Developer ID signature and stapled notarization ticket.
 
+For a download-only Mac release, add `--download-only` on each native Mac.
+Upload each ZIP with its generated SHA-256 file. The app uses those release
+assets for **Settings → App → Updates**. It saves the verified ZIP in Downloads
+and the user installs it when ready. Use the Windows verifier for its own
+installer and manifest when the Mac ZIPs use download-only mode.
+
 Place the final Intel and ARM ZIPs and the Windows files in the release
 staging directory. Run the following before uploading the draft.
 

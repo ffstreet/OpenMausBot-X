@@ -79,3 +79,18 @@ it("checks published versions from a desktop ZIP and opens the release to downlo
   entry!.item.onSelect?.();
   expect(openExternal).toHaveBeenCalledWith(releaseUrl);
 });
+
+it("starts the Mac download in the app when a matching release package exists", async () => {
+  const releaseUrl = "https://github.com/ffstreet/OpenMausBot-X/releases/tag/v0.1.187-x7";
+  f.check = {
+    current: "0.1.187-x6", install: "desktop", source: "fork", latest: "0.1.187-x7", available: true, releaseUrl,
+    desktopDownloadUrl: "https://github.com/ffstreet/OpenMausBot-X/releases/download/v0.1.187-x7/OpenMausBot-X-0.1.187-x7-macOS12-Intel.zip",
+  } satisfies ServerUpdateCheck;
+  const openExternal = vi.fn();
+  const command = vi.fn(async () => ({ status: "downloading" }));
+  await checkedRow({ ogb: { companion: {}, forkDownloads: { command }, openExternal }, location: { host: "127.0.0.1:8799" } });
+  expect(simpleUpdateTop(entry)).toEqual({ label: "Update ready", action: "Download" });
+  entry!.item.onSelect?.();
+  expect(command).toHaveBeenCalledExactlyOnceWith("start", "0.1.187-x7");
+  expect(openExternal).not.toHaveBeenCalled();
+});

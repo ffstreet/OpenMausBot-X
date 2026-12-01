@@ -1,4 +1,5 @@
 import { launchRecord } from "./launch-record-main.mjs"; import { app, autoUpdater as nativeAutoUpdater, BrowserWindow, Tray, WebContentsView, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, net, powerMonitor, powerSaveBlocker, safeStorage, screen, session, shell, systemPreferences, utilityProcess, nativeTheme } from "electron"; import { createBrowserPanes, fromAppWindow } from "./browser-pane-main.mjs";
+import { registerDesktopUpdateOffer } from "./fork-downloads.mjs";
 import { createRequire } from "node:module";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -2562,9 +2563,8 @@ const updaterPageOffered = event => {
   const contents = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
   return cloudPageSenderAllowed(event, { contents, homeOrigin: savedCloudHomeOrigin(environmentsState), activeOrigin: activeEnvironment(environmentsState)?.origin });
 };
-ipcMain.on("update:offered", event => {
-  try { event.returnValue = updaterConfigured() && updaterPageOffered(event) === true; } catch { event.returnValue = false; }
-});
+registerDesktopUpdateOffer({ app, ipcMain, shell, dialog, localGuard: localWorkspaceOnly, localPage: senderIsLocal, nativeConfigured: updaterConfigured,
+  nativePage: updaterPageOffered, remote: () => desktopRemoteAccess, window: () => mainWindow, t: nativeT, log: slog });
 installCloudPlanIpc({ ipcMain, pageSender: cloudPageSender, account: () => cloudAccount, client: () => ensureCloudAccount(), notices: () => cloudTrialNotices(), homePage: event => homeWindow.homePage(event), otherCloud: ownCloudPage });
 
 const savedWorkspace = id => {

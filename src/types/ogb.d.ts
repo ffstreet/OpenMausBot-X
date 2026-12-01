@@ -545,6 +545,11 @@ const __APP_VERSION__: string;
         seen?(): Promise<void>;
         onState(cb: (s: UpdaterState) => void): () => void;
       };
+      /** This Mac's manual OpenMausBot-X update download. */
+      forkDownloads?: {
+        state(): Promise<import("../../electron/fork-downloads.mjs").ForkDownloadView>;
+        command(action: "start" | "pause" | "resume" | "reveal", version?: string): Promise<import("../../electron/fork-downloads.mjs").ForkDownloadView>;
+      };
       /** Update all on Settings → Devices, this computer's own page only (electron/update-all.mjs). `survey(fresh)`: each
        * saved server's own answer, `fresh` skipping its hour-long cache. `start` takes saved-server ids; main finds their
        * addresses and targets itself. Absent in older desktop builds and on any other page. */

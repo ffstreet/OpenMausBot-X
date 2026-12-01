@@ -95,8 +95,8 @@ const iconBytes = (value) => (ArrayBuffer.isView(value) ? new Uint8Array(value.b
 const REMOTE_SAFE = new Set(["platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "softwareRendering", "appUpdate", "lendComputer"]);
 /** My Cloud's own page once it is the person's home (main checks the sender again): it is this app's page then. */
 const HOME_PAGE = ["home", "onChatLink", "localApps", "onPackageInstall", "exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
-function updaterOffered() {
-  try { return ipcRenderer.sendSync("update:offered") === true; } catch { return false; }
+function updateOffer() {
+  try { return ipcRenderer.sendSync("update:offered"); } catch { return false; }
 }
 function homePage() {
   try { return ipcRenderer.sendSync("home:page") === true; } catch { return false; }
@@ -119,7 +119,7 @@ ipcRenderer.on("desktop-language:changed", (_event, language) => {
   for (const listener of languageListeners) listener(language);
 });
 const onHomePage = !isLocalPage && homePage();
-const offerUpdater = updaterOffered();
+const updateMode = updateOffer();
 const remoteKeys = new Set([...REMOTE_SAFE, ...(onHomePage ? HOME_PAGE : [])]);
 
 // Keep in parity with shared/workspace-backup-client.ts (a sandboxed preload cannot import it).
@@ -501,6 +501,12 @@ const bridge = {
     },
   },
 
+  forkDownloads: {
+    state: () => ipcRenderer.invoke("fork-download:state"),
+    command: (action, version) => navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("fork-download:command", action, version) : Promise.reject(new Error("Choose a download action.")),
+  },
+
   /** Update all on Settings → Devices: this app's own page only (never REMOTE_SAFE; main checks the sender again). */
   updateAll: {
     survey: (fresh) => ipcRenderer.invoke("update-all:survey", fresh === true),
@@ -867,5 +873,6 @@ const bridge = {
 
 contextBridge.exposeInMainWorld(
   "ogb",
-  Object.fromEntries(Object.entries(bridge).filter(([key]) => key === "updater" ? offerUpdater : isLocalPage || remoteKeys.has(key))),
+  Object.fromEntries(Object.entries(bridge).filter(([key]) => key === "updater" ? updateMode === true
+    : key === "forkDownloads" ? isLocalPage && updateMode === "fork-downloads" : isLocalPage || remoteKeys.has(key))),
 );

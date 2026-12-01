@@ -227,7 +227,7 @@ export function useUpdateItem(): UpdateEntry | null {
 }
 
 /** Without the packaged app's updater the server cannot replace itself, so the row says whether a newer release exists and how to install it. */
-export function useServerUpdateItem(enabled: boolean): UpdateEntry | null {
+export function useServerUpdateItem(enabled: boolean, dispatch?: (action: Action) => void): UpdateEntry | null {
   const [phase, setPhase] = useState<ServerUpdatePhase>("idle");
   const [check, setCheck] = useState<ServerUpdateCheck | null>(null);
   const otherServer = useOtherServerName(enabled);
@@ -259,6 +259,11 @@ export function useServerUpdateItem(enabled: boolean): UpdateEntry | null {
       attentionTone: phase === "error" ? "danger" : "accent",
       onSelect: () => {
         const updateUrl = downloadUrl ?? check?.releaseUrl;
+        if (phase === "available" && downloadUrl && check?.latest && window.ogb?.forkDownloads) {
+          void window.ogb.forkDownloads.command("start", check.latest).catch(() => setPhase("error"));
+          dispatch?.({ type: "toggleAppSettings", open: true, section: "app" });
+          return;
+        }
         if (phase === "available" && updateUrl) return void openExternalLink(updateUrl);
         if (phase === "reload") return window.location.reload();
         setPhase("checking");
@@ -557,7 +562,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const place = useSettingsPlace();
   const summary = useAccountSummary();
   const desktopUpdate = useUpdateItem();
-  const serverUpdate = useServerUpdateItem(!window.ogb?.updater);
+  const serverUpdate = useServerUpdateItem(!window.ogb?.updater, dispatch);
   const here = pageIsThisComputer();
   const openComputer = window.ogb?.rail?.openComputer;
   // A Cloud's page in the desktop window can't update the app: the row says where that happens, and goes there.

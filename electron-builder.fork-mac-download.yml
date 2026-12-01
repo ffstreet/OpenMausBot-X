@@ -1,0 +1,7 @@
+extends: ./electron-builder.fork-mac.yml
+publish: null
+forceCodeSigning: false
+
+mac:
+  identity: "-"
+  notarize: false

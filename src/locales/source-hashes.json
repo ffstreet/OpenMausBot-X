@@ -52503,7 +52503,15 @@
       "skills.request.reviewTeammates": "5a034d3c78251df4a06bd944b7ed73f154e6af862400ba2cf3e386555092f62d",
       "pdf.loadFailed": "eef5c75e51b549988545e553e967b7f02e3c2934c30b7362a809bf4be1e8c17e",
       "pdf.refused": "b0f00fb1eb32e4d292d1d587fccbd01e488e4aabf4b345e27c219a87cdd4f9be",
-      "activity.tool.team.chatFolders": "ded60e33908ec003aa872cce839ed85df0f9c38c3983ace7a55a7f9ac3348520"
+      "activity.tool.team.chatFolders": "ded60e33908ec003aa872cce839ed85df0f9c38c3983ace7a55a7f9ac3348520",
+      "settings.updates.downloadPaused": "6c8229281bcc339cd5d74b4df947af43fb0ca7f42486635a41b1419e19be98bb",
+      "settings.updates.downloadSaved": "999db5ea342c99c625eb0c79173be8d6eefebdde9b87fa260461ae6b2199582d",
+      "native.update.keepDownload": "3ae61697a3ceed02ebb1701faa8af287f6af84343c7ef18318f7dcdb619c79e4",
+      "native.update.switchDownloadAction": "a6f90e30838f842a9971fd5c6eeb587dd04325d274470ee36fb664c181d06185",
+      "settings.updates.downloadResume": "d640c7421da066618a39daf4266da5f61f66a9b1afcd626481b831a17064965d",
+      "settings.updates.downloadPause": "858e4ba7a29fd38b630ed73a79e2738333b3fc6778fafa90252f5556c1262fdc",
+      "native.update.switchDownload": "0c5b2fcf3746ea0256c237b83de26ae7363ff0760dad049887887d1b0063125b",
+      "settings.updates.downloadVersion": "4ed74a76680fe06128c1709f1500cd76109768f39b0b41ec53d0939de5a99a89"
     },
     "zh-tw": {
       "whop.description": "1a07cf04ef17029448d3781415cbac16d54e66b821907a40d94e0e6349710e70",
@@ -63108,7 +63116,15 @@
       "approval.applied.skill.teammates": "a9f337ca8c48f80ae0f963dd024d2b721c2ee9bfa40667f427a15f2c64d3a913",
       "skills.request.reviewTeammates": "5a034d3c78251df4a06bd944b7ed73f154e6af862400ba2cf3e386555092f62d",
       "pdf.loadFailed": "eef5c75e51b549988545e553e967b7f02e3c2934c30b7362a809bf4be1e8c17e",
-      "pdf.refused": "b0f00fb1eb32e4d292d1d587fccbd01e488e4aabf4b345e27c219a87cdd4f9be"
+      "pdf.refused": "b0f00fb1eb32e4d292d1d587fccbd01e488e4aabf4b345e27c219a87cdd4f9be",
+      "settings.updates.downloadPaused": "6c8229281bcc339cd5d74b4df947af43fb0ca7f42486635a41b1419e19be98bb",
+      "settings.updates.downloadSaved": "999db5ea342c99c625eb0c79173be8d6eefebdde9b87fa260461ae6b2199582d",
+      "native.update.keepDownload": "3ae61697a3ceed02ebb1701faa8af287f6af84343c7ef18318f7dcdb619c79e4",
+      "native.update.switchDownloadAction": "a6f90e30838f842a9971fd5c6eeb587dd04325d274470ee36fb664c181d06185",
+      "settings.updates.downloadResume": "d640c7421da066618a39daf4266da5f61f66a9b1afcd626481b831a17064965d",
+      "settings.updates.downloadPause": "858e4ba7a29fd38b630ed73a79e2738333b3fc6778fafa90252f5556c1262fdc",
+      "native.update.switchDownload": "0c5b2fcf3746ea0256c237b83de26ae7363ff0760dad049887887d1b0063125b",
+      "settings.updates.downloadVersion": "4ed74a76680fe06128c1709f1500cd76109768f39b0b41ec53d0939de5a99a89"
     },
     "uk": {
       "pro.fromPrice": "a48a04a457d60b08b54fc83e7a6c4584ffedb1e23621859084900c8521a3af7b",

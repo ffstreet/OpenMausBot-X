@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { registerDesktopUpdateOffer } from "./fork-downloads.mjs";
 import { cloudTarget } from "./cloud-account.mjs";
 import { myCloudOrigin, rememberedCloudHome, savedCloudHomeOrigin } from "./cloud-home.mjs";
 import { cloudPageSenderAllowed } from "./cloud-home.mjs";
@@ -56,11 +57,14 @@ function mainRule() {
     cloudAccount: { homeTarget: () => ({ origin: CLOUD }), state: () => ({ status: "connected", account: { id: "a1" } }), isOwnCloud: () => false },
     rememberedHome: null, savedCloudHomeOrigin, cloudSignInRestored: true,
     // ensureCloudAccount's world: a packaged app, and a sign-in client whose state the test sets.
-    app: { isPackaged: true, getPath: () => "/unused", getVersion: () => "1.0.0" }, process: { platform: "darwin", env: {} }, cloudTarget,
+    app: { isPackaged: true, getPath: () => "/unused", getVersion: () => "1.0.0", whenReady: () => new Promise(() => {}) }, process: { platform: "darwin", env: {} }, cloudTarget,
     path: { join: (...parts) => parts.join("/") }, os: { hostname: () => "mac" }, shell: {}, safeStorage: {},
     createCloudAccountStore: () => ({}), cloudEncryption: {}, cloudAccountStore: () => ({}), cloudSync: { accountChanged: () => {} }, accounts: { tell: () => {} }, rememberCloudHome: () => {}, rememberedCloudHome, computerSharing: null, updatesConsent: null, botLink,
     sendUpdaterState: () => {}, refreshCloudMenus: () => {}, announceCloudReady: () => {}, installCloudPlanIpc: () => {}, slog: () => {},
-    updaterConfigured: () => true,
+    updaterConfigured: () => true, localWorkspaceOnly: () => {}, dialog: {}, nativeT: () => "",
+    registerDesktopUpdateOffer: (options) => registerDesktopUpdateOffer({
+      ...options, platform: "darwin", nativeConfigured: () => context.updaterConfigured(), localPage: (event) => context.senderIsLocal(event),
+    }),
     includedX: { onState: async () => {} }, includedPages: { onState: async () => {} }, cloudPower: { changed: () => {}, awaiting: () => false }, cloudLogins: { kick: () => {} },
     createCloudAccountClient: (options) => {
       signIn.options = options;
@@ -195,6 +199,28 @@ it("My Cloud's page gets the update bridge, and it restarts the app only on the 
   const clicked = bridgeFor(CLOUD, { clicked: true, rule });
   await clicked.bridge.updater.install();
   expect(clicked.invoked).toEqual([["update:install"]]);
+});
+
+it("offers the download-only fork bridge to this Mac and requires a click for download commands", async () => {
+  const rule = mainRule();
+  rule.context.app.getVersion = () => "0.1.187-x6";
+  rule.context.updaterConfigured = () => false;
+  rule.context.senderIsLocal = (event) => new URL(event.senderFrame.url).origin === LOCAL;
+  rule.show(page(LOCAL));
+
+  const local = bridgeFor(LOCAL, { rule });
+  expect(local.bridge.updater).toBeUndefined();
+  expect(local.bridge.forkDownloads).toBeDefined();
+  await local.bridge.forkDownloads.state();
+  await expect(local.bridge.forkDownloads.command("start", "0.1.187-x7")).rejects.toThrow("Choose a download action");
+  expect(local.invoked).toEqual([["fork-download:state"]]);
+
+  const clicked = bridgeFor(LOCAL, { rule, clicked: true });
+  await clicked.bridge.forkDownloads.command("start", "0.1.187-x7");
+  expect(clicked.invoked).toEqual([["fork-download:command", "start", "0.1.187-x7"]]);
+  expect(bridgeFor(CLOUD, { rule }).bridge.forkDownloads).toBeUndefined();
+  rule.context.updaterConfigured = () => true;
+  expect(bridgeFor(LOCAL, { rule }).bridge.forkDownloads).toBeUndefined();
 });
 
 it("another server's page never gets the update bridge; My Cloud's does, even while the sign-in restores", () => {
