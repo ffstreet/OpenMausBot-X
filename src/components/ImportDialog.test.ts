@@ -48,7 +48,8 @@ describe("Import", () => {
     const onAdded = vi.fn();
     const view = mount(createElement(ImportDialog, { onClose: vi.fn(), onAdded }));
     try {
-      expect(document.body.textContent).toContain("Paste a GitHub link");
+      expect(document.body.textContent).toContain("GitHub or Gitea repository link");
+      expect(document.querySelector('input[type="password"]')).toBeNull();
       expect(document.body.textContent).toContain("Choose folder…");
       typeInto(document.querySelector<HTMLInputElement>("[data-import-form] input:not([type=file])")!, LINK);
       await vi.waitFor(() => expect(button("Open")!.disabled).toBe(false));
@@ -60,6 +61,27 @@ describe("Import", () => {
       await vi.waitFor(() => expect(onAdded).toHaveBeenCalledWith("Added · 1 app to connect"));
       expect(dispatch).toHaveBeenCalledWith({ type: "botAdded", bot: { id: "b1", name: "Quill" } });
       expect(dispatch).toHaveBeenCalledWith({ type: "select", id: "b1" });
+    } finally { view.unmount(); }
+  });
+
+  it("sends the private Gitea token only with the URL it was entered for", async () => {
+    api.mockResolvedValue({ details });
+    const view = mount(createElement(ImportDialog, { onClose: vi.fn(), onAdded: vi.fn() }));
+    const url = "https://git.example.test/dev/bots/src/branch/main/templates/quill";
+    try {
+      const link = document.querySelector<HTMLInputElement>("[data-import-form] input:not([type=file])")!;
+      typeInto(link, url);
+      await vi.waitFor(() => expect(document.querySelector('input[type="password"]')).not.toBeNull());
+      const token = document.querySelector<HTMLInputElement>('input[type="password"]')!;
+      typeInto(token, "old_token");
+      await vi.waitFor(() => expect(token.value).toBe("old_token"));
+      const next = url.replace("git.example.test", "git2.example.test");
+      typeInto(link, next);
+      await vi.waitFor(() => expect(token.value).toBe(""));
+      typeInto(token, "new_token");
+      await vi.waitFor(() => expect(token.value).toBe("new_token"));
+      button("Open")!.click();
+      await vi.waitFor(() => expect(api).toHaveBeenCalledWith("/api/share/import?preview=1", { method: "POST", body: JSON.stringify({ url: next, giteaToken: "new_token" }) }));
     } finally { view.unmount(); }
   });
 

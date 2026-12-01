@@ -1,10 +1,13 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
+import { parsePackageDocument } from "../shared/package-format.ts";
 import { TEMPLATE_SHARE_MESSAGE } from "../shared/share-card.ts";
+import { writeShareFolder } from "../shared/share-folder.ts";
 
 const KEY = "sk-ant-api03-SHAREFIXTUREKEY000000000000000000";
 const MEMORY_MARKER = "MEMORY_FIXTURE_Acme_contact_jane";
@@ -154,6 +157,53 @@ describe("templates on a throwaway server", () => {
     expect((await messages(bot.threadId)).find((line) => line.template?.id === card.id)?.template.status).toBe("gone");
     expect((await api("GET", `/api/share/${card.id}`)).status).toBe(404);
   }, 180_000);
+
+  it("previews and adds a bot from a self-hosted Gitea directory on a branch with a slash", async () => {
+    const document = parsePackageDocument({ format: "openmaus.package", version: 2, package: {
+      id: "gitea-import", release: "1.0.0", name: "Gitea import", tagline: "Checks imports.", summary: "Checks imports.", category: "Testing",
+      author: { name: "Fixture" }, license: "MIT", outcomes: ["Import a bot."], setupMinutes: 1, requirements: { apps: [], capabilities: [] },
+      team: { name: "Gitea import" }, agents: [{ key: "reader", name: "Gitea Reader", title: "Reader", appearance: { color: "green" }, skills: ["reader"] }],
+      skills: { version: 1, entries: [{ name: "reader", description: "reader steps.", instructions: skill("reader"), files: [{ path: "references/中文 notes.md", content: "Reference." }] }] },
+    } });
+    const files = writeShareFolder(document, "bot");
+    const commit = "a".repeat(40);
+    const prefix = "/git/api/v1/repos/acme/playbooks";
+    const reads: string[] = [];
+    const gitea = createServer((request, response) => {
+      const target = new URL(request.url!, "http://localhost");
+      const path = decodeURIComponent(target.pathname).slice(prefix.length).replace(/\/$/, "");
+      const send = (status: number, body: unknown) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
+      if (!target.pathname.startsWith(prefix) || request.method !== "GET") return send(404, {});
+      if (path === "") return send(200, { default_branch: "main" });
+      if (path === "/branches/bots/templates") return send(200, { commit: { id: commit } });
+      const inside = path.startsWith("/contents/templates/中文 Bot/") ? path.slice("/contents/templates/中文 Bot/".length) : "";
+      if (inside && target.searchParams.get("ref") === commit) {
+        reads.push(inside);
+        const bytes = files[inside];
+        if (bytes !== undefined) return send(200, { type: "file", encoding: "base64", content: Buffer.from(bytes).toString("base64") });
+      }
+      return send(404, {});
+    });
+    await new Promise<void>((resolve) => gitea.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = gitea.address();
+      if (!address || typeof address === "string") throw new Error("No Gitea fixture port");
+      const url = `http://127.0.0.1:${address.port}/git/acme/playbooks/src/branch/bots/templates/templates/${encodeURIComponent("中文 Bot")}`;
+      const before = (await api("GET", "/api/bots")).body.bots.length;
+      const preview = await api("POST", "/api/share/import?preview=1", { url });
+      expect(preview).toMatchObject({ status: 200, body: { details: { name: "Gitea import", skills: [{ name: "reader" }] } } });
+      expect((await api("GET", "/api/bots")).body.bots).toHaveLength(before);
+      const added = await api("POST", "/api/share/import", { url });
+      expect(added).toMatchObject({ status: 201, body: { bots: [{ name: "Gitea Reader", title: "Reader" }] } });
+      const bot = added.body.bots[0];
+      expect((await api("GET", `/api/bots/${bot.id}/skills`)).body.skills).toEqual([expect.objectContaining({ name: "reader", enabled: false })]);
+      const requested = ["bot.md", "skills/reader/SKILL.md", "skills/reader/references/中文 notes.md"];
+      expect(reads).toEqual([...requested, ...requested]);
+    } finally {
+      gitea.closeAllConnections();
+      await new Promise<void>((resolve) => gitea.close(() => resolve()));
+    }
+  }, 45_000);
 
   it("a department exports and comes back as a new department with its bots, skills, group chat, brief and Chief", async () => {
     const seeded = await api("POST", "/api/teams/import", JSON.parse(readFileSync(join(import.meta.dirname, "..", "shared", "package-fixtures", "full-team.v2.json"), "utf8")));

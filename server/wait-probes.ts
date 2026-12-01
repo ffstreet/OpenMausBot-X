@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
-import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage } from "node:http";
+import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import { join } from "node:path";
@@ -189,13 +189,15 @@ export interface PageFetchOptions {
   timeoutMs?: number;
   maxBytes?: number;
   maxRedirects?: number;
+  headers?: OutgoingHttpHeaders;
+  signal?: AbortSignal;
 }
 
 type Answer = { status: number; location?: string; headers: IncomingHttpHeaders; body: Buffer };
 
 const fail = (error: string, refused = false): Failure => ({ ok: false, refused, error });
 
-function requestOnce(url: URL, address: { address: string; family: number }, signal: AbortSignal, maxBytes: number): Promise<Answer> {
+function requestOnce(url: URL, address: { address: string; family: number }, signal: AbortSignal, maxBytes: number, extraHeaders?: OutgoingHttpHeaders): Promise<Answer> {
   return new Promise((resolve, reject) => {
     const pinned: LookupFunction = (_host, lookupOptions, callback) => {
       if (lookupOptions.all) callback(null, [address]);
@@ -208,7 +210,7 @@ function requestOnce(url: URL, address: { address: string; family: number }, sig
         agent: false,
         signal,
         lookup: pinned,
-        headers: { "user-agent": "OpenMausBot-wait", accept: "text/html,text/plain;q=0.9,*/*;q=0.1" },
+        headers: { "user-agent": "OpenMausBot-wait", accept: "text/html,text/plain;q=0.9,*/*;q=0.1", ...extraHeaders },
       },
       (response: IncomingMessage) => {
         const status = response.statusCode ?? 0;
@@ -257,7 +259,8 @@ export async function fetchPublicPage(rawUrl: string, options: PageFetchOptions 
   const lookup = options.lookup ?? resolveTarget;
   const allow = options.allow ?? (({ address }) => addressClass(address, ownAddresses()) === "public");
   const maxBytes = options.maxBytes ?? PAGE_MAX_BYTES;
-  const signal = AbortSignal.timeout(options.timeoutMs ?? PAGE_TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? PAGE_TIMEOUT_MS);
+  const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -277,9 +280,9 @@ export async function fetchPublicPage(rawUrl: string, options: PageFetchOptions 
         return fail(`${host} points at this computer or a private network, which waits never check. Use a page on the public web.`, true);
       }
       signal.throwIfAborted();
-      const answer = await requestOnce(url, addresses[0], signal, maxBytes);
+      const answer = await requestOnce(url, addresses[0], signal, maxBytes, options.headers);
       if (answer.status >= 300 && answer.status < 400 && answer.location) {
-        if (hop >= (options.maxRedirects ?? PAGE_MAX_REDIRECTS)) return fail("The page redirected too many times.");
+        if (options.headers || hop >= (options.maxRedirects ?? PAGE_MAX_REDIRECTS)) return fail("The page redirected too many times.");
         url = new URL(answer.location, url);
         continue;
       }

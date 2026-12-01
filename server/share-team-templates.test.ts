@@ -169,7 +169,7 @@ describe("GitHub through the connection", () => {
     expect(repoFolder(undefined)).toBe("");
     for (const bad of ["../x", "a/.git", "a/b/c/d/e/f/g"]) expect(repoFolder(bad), bad).toBeNull();
     expect(repoFolderOf("https://github.com/acme/playbooks/tree/main/templates/reporter")).toEqual({ owner: "acme", repo: "playbooks", ref: "main", path: "templates/reporter" });
-    expect(repoFolderOf("https://github.com/acme/playbooks/blob/main/templates/reporter/bot.md")).toEqual({ owner: "acme", repo: "playbooks", ref: "main", path: "templates/reporter" });
+    expect(repoFolderOf("https://github.com/acme/playbooks/blob/main/templates/reporter/bot.md")).toEqual({ owner: "acme", repo: "playbooks", ref: "main", path: "templates/reporter", manifest: "bot.md" });
     expect(repoFolderOf("https://github.com/acme/playbooks")).toEqual({ owner: "acme", repo: "playbooks", path: "" });
     for (const bad of ["http://github.com/a/b", "https://evil.test/a/b", "https://github.com/a/b/tree/main/a%2F..%2Fx", "https://u:p@github.com/a/b"]) expect(repoFolderOf(bad), bad).toBeNull();
   });

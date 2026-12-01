@@ -11,8 +11,9 @@ import type { json as sendJson } from "../harness/http.ts";
 import { PackageImportError, importPackageDocument, importTeamManifest, type PackageImportDeps, type PackageImportResult } from "../package-import.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { Routine } from "../routines.ts";
-import { fetchGithubTemplate, GithubTemplateError } from "../share-github.ts";
-import { publishToRepo, readRepoFolder, repoFolder, repoFolderOf, repoName, type GithubConnection } from "../share-github-repo.ts";
+import { fetchGithubTemplate, GithubTemplateError, isGithubTemplateLink } from "../share-github.ts";
+import { publishToRepo, readRepoFolder, readSignedInGithubFolder, repoFolder, repoFolderOf, repoName, type GithubConnection } from "../share-github-repo.ts";
+import { fetchGiteaTemplate, GiteaTemplateError, giteaTokenIsValid } from "../share-gitea.ts";
 import { cardText, creditName, readFolderFromDisk, ShareError, type ShareHost } from "../share.ts";
 import type { TeamTemplates } from "../team-templates.ts";
 import { zipFolder } from "../share-zip.ts";
@@ -42,7 +43,7 @@ export interface ShareRouteDeps {
   github?(person: string | null): Promise<GithubConnection>;
 }
 
-export type ImportSource = { url: string } | { path: string } | { files: ShareFolderFiles } | { library: string };
+export type ImportSource = { url: string; giteaToken?: string } | { path: string } | { files: ShareFolderFiles } | { library: string };
 
 /** Where an import may read from, beyond the source itself. */
 export interface ImportReaders {
@@ -50,6 +51,8 @@ export interface ImportReaders {
   localFolders: boolean;
   fetchTemplate?: typeof fetchGithubTemplate;
   library?: TeamTemplates | null;
+  localRepositoryPort?: number;
+  signedInGithub?: boolean;
   /** The GitHub connection a link that isn't public is read through. */
   github?: () => Promise<GithubConnection>;
 }
@@ -58,7 +61,7 @@ const NO_LIBRARY = "A team's own templates are on a Team Cloud.";
 
 /** Words for an untrusted folder's refusal: the format's own sentence, else a plain one. */
 function refusal(error: unknown): { status: number; error: string } | null {
-  if (error instanceof ShareError || error instanceof GithubTemplateError) return { status: error.status, error: error.message };
+  if (error instanceof ShareError || error instanceof GithubTemplateError || error instanceof GiteaTemplateError) return { status: error.status, error: error.message };
   if (error instanceof PackageFormatError) return { status: error.code === "too_large" ? 413 : 400, error: error.message };
   if (error instanceof PackageImportError) return { status: error.status, error: error.message };
   return null;
@@ -68,12 +71,19 @@ function refusal(error: unknown): { status: number; error: string } | null {
 export function importSource(body: unknown): ImportSource | string {
   const value = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
   const given = ["url", "path", "files", "library"].filter((key) => value[key] !== undefined);
-  if (given.length !== 1) return "Paste a GitHub link or choose a folder.";
+  if (given.length !== 1 || (value.giteaToken !== undefined && given[0] !== "url")) return "Paste a repository link or choose a folder.";
   if (value.library !== undefined) return typeof value.library === "string" && /^[a-z0-9][a-z0-9-]{0,47}$/.test(value.library) ? { library: value.library } : "Choose a template from the team's library.";
-  if (typeof value.url === "string") return value.url.trim() ? { url: value.url.trim().slice(0, 2_000) } : "Paste a GitHub link or choose a folder.";
+  if (typeof value.url === "string") {
+    const url = value.url.trim();
+    if (!url || url.length > 2_000) return "Paste a repository link up to 2,000 characters.";
+    const token = value.giteaToken;
+    if (token === undefined) return { url };
+    if (typeof token !== "string" || !giteaTokenIsValid(token) || isGithubTemplateLink(url)) return "Enter a valid Gitea access token for a Gitea link.";
+    return { url, giteaToken: token };
+  }
   if (typeof value.path === "string") return isAbsolute(value.path) ? { path: value.path } : "Choose a folder on this computer.";
   const files = value.files;
-  if (!files || typeof files !== "object" || Array.isArray(files)) return "Paste a GitHub link or choose a folder.";
+  if (!files || typeof files !== "object" || Array.isArray(files)) return "Paste a repository link or choose a folder.";
   const out: ShareFolderFiles = {};
   let total = 0;
   for (const [path, text] of Object.entries(files as Record<string, unknown>)) {
@@ -85,16 +95,30 @@ export function importSource(body: unknown): ImportSource | string {
   return { files: out };
 }
 
-/** A public link through raw.githubusercontent.com; one GitHub says isn't there, through the GitHub connection. */
-async function readLink(url: string, readers: ImportReaders): Promise<ShareFolder> {
+async function readLink({ url, giteaToken }: Extract<ImportSource, { url: string }>, readers: ImportReaders): Promise<ShareFolder> {
+  if (!isGithubTemplateLink(url)) return fetchGiteaTemplate(url, {
+    token: giteaToken, allowLocal: readers.localRepositoryPort !== undefined, ownPort: readers.localRepositoryPort,
+  });
+  const at = repoFolderOf(url);
+  let signInFailure: GithubTemplateError | undefined;
+  if (readers.signedInGithub && at) {
+    try {
+      const signedIn = await readSignedInGithubFolder(at);
+      if (signedIn) return signedIn;
+    } catch (error) {
+      if (!(error instanceof GithubTemplateError) || error.status !== 502) throw error;
+      signInFailure = error;
+    }
+  }
   try {
     return await (readers.fetchTemplate ?? fetchGithubTemplate)(url);
   } catch (error) {
-    const at = error instanceof GithubTemplateError && error.status === 404 ? repoFolderOf(url) : null;
-    if (!at || !readers.github) throw error;
+    if (!(error instanceof GithubTemplateError) || error.status !== 404 || !at || !readers.github) throw signInFailure ?? error;
     const connection = await readers.github();
     if (!connection.ok) {
-      throw new GithubTemplateError(`${(error as GithubTemplateError).message} ${connection.reason === "not_connected" ? "If the repository is private, connect GitHub in Apps first." : connection.message}`, 404);
+      if (signInFailure) throw signInFailure;
+      const signIn = readers.signedInGithub ? "sign in to GitHub or connect it in Apps" : "connect GitHub in Apps";
+      throw new GithubTemplateError(`${error.message} ${connection.reason === "not_connected" ? `If the repository is private, ${signIn} first.` : connection.message}`, 404);
     }
     return readRepoFolder(connection, at);
   }
@@ -105,7 +129,7 @@ export async function readImport(source: ImportSource, readers: ImportReaders): 
     if (!readers.library) throw new ShareError(NO_LIBRARY, 404);
     return readShareFolder(readers.library.files(source.library), source.library);
   }
-  if ("url" in source) return readLink(source.url, readers);
+  if ("url" in source) return readLink(source, readers);
   if ("path" in source) {
     if (!readers.localFolders) throw new ShareError("Folders on this computer can only be imported in the desktop app.", 403);
     return readShareFolder(readFolderFromDisk(source.path));
@@ -182,9 +206,10 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
     const record = host.record(id);
     return Boolean(record) && (record!.botId === undefined || deps.bots(auth).some((bot) => bot.id === record!.botId));
   };
-  const readers = (auth: RequestAuth): ImportReaders => ({
+  const readers = (auth: RequestAuth, localPort: number | undefined): ImportReaders => ({
     localFolders: deps.localFolders, fetchTemplate: deps.fetchTemplate, library: deps.library?.templates ?? null,
     ...(deps.github ? { github: () => deps.github!(deps.personOf?.(auth) ?? null) } : {}),
+    ...(deps.localFolders && ownerOrAdmin(auth) ? { localRepositoryPort: localPort, signedInGithub: true } : {}),
   });
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (method === "GET" && path === "/api/share/library") {
@@ -226,7 +251,7 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
       const source = importSource(await readBody(req, SHARE_FOLDER_MAX_BYTES * 2));
       if (typeof source === "string") return json(res, 400, { error: source });
       try {
-        const folder = await readImport(source, readers(auth));
+        const folder = await readImport(source, readers(auth, req.socket?.localPort));
         if (url.searchParams.get("preview") === "1") return json(res, 200, { details: host.preview(folder) });
         return json(res, 201, addTemplate(folder, await deps.importDeps(auth), deps));
       } catch (error) {
@@ -326,6 +351,7 @@ export function createShareToolRoute(deps: Omit<ShareRouteDeps, "bots"> & { bots
   const toolReaders = (ctx: ShareToolContext): ImportReaders => ({
     localFolders: true, fetchTemplate: deps.fetchTemplate, library: deps.library?.templates ?? null,
     ...(deps.github && ctx.actsForAdmin !== false ? { github: () => deps.github!(ctx.githubPerson ?? null) } : {}),
+    signedInGithub: deps.localFolders && ctx.actsForAdmin !== false,
   });
   const shown = (ctx: ShareToolContext, card: TemplateCard) => {
     const messageId = ctx.post(cardText(card), card);
@@ -363,7 +389,7 @@ export function createShareToolRoute(deps: Omit<ShareRouteDeps, "bots"> & { bots
         const link = typeof body.url === "string" ? body.url.trim() : "";
         const path = typeof body.path === "string" ? body.path.trim() : "";
         const given = link || path;
-        if (!given || (link && path)) return reply(400, "Pass the url or the path the person gave you.");
+        if (!given || link.length > 2_000 || (link && path)) return reply(400, "Pass the url or the path the person gave you.");
         if (!ctx.personMessage || !ctx.personMessage.includes(given)) {
           return reply(403, "Import only what the person linked in their own message just now. Ask them to paste the link or folder path in the chat.");
         }

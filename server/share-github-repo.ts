@@ -6,12 +6,14 @@
 // the public reader's caps; a link shown back must be on github.com under the repository asked for.
 import { randomBytes } from "node:crypto";
 
-import { decodeBase64 } from "../shared/package-format.ts";
-import { MANIFEST_NAMES, namedFolderFiles, readShareFolder, SHARE_FOLDER_MAX_BYTES, SHARE_FOLDER_MAX_FILES, type ShareFolder, type ShareFolderFiles } from "../shared/share-folder.ts";
+import { decodeBase64, PackageFormatError } from "../shared/package-format.ts";
+import { MANIFEST_NAMES, type ShareFolder } from "../shared/share-folder.ts";
 import type { TemplateRepoPublish } from "../shared/share-card.ts";
 import { toolData } from "./connected-reads.ts";
 import { parseMcpResponse } from "./connector-tools-list.ts";
-import { GithubTemplateError } from "./share-github.ts";
+import { githubToken, reportGithubAuthFailure } from "./github/token.ts";
+import { GithubTemplateError, readGithubBytes } from "./share-github.ts";
+import { encodeRepositoryPath, readRepositoryTemplate, repositoryLinkParts, repositoryRef, repositorySegment, ROOT_TEMPLATE_MANIFESTS, TEMPLATE_MANIFESTS } from "./share-repository.ts";
 
 export const GITHUB_TOOLS = {
   repository: "GITHUB_GET_A_REPOSITORY",
@@ -34,7 +36,6 @@ export type GithubConnection =
   | { ok: false; reason: "not_connected" | "refused" | "unavailable"; message: string };
 
 export const CONNECT_GITHUB = "Connect GitHub in Apps first.";
-const MANIFEST_MAX_BYTES = 1_000_000;
 const MULTI_EXECUTE = "COMPOSIO_MULTI_EXECUTE_TOOL";
 const CALL_ID = "omb-share-github";
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
@@ -50,6 +51,7 @@ export interface RepoFolder {
   ref?: string;
   /** "/"-separated, "" for the repository's root. */
   path: string;
+  manifest?: "bot.md" | "team.md";
 }
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -87,18 +89,18 @@ export function repoFolderOf(link: string): RepoFolder | null {
     return null;
   }
   if (url.protocol !== "https:" || (url.hostname !== "github.com" && url.hostname !== "www.github.com") || url.username || url.password || url.port) return null;
-  let parts: string[];
-  try {
-    parts = url.pathname.split("/").filter(Boolean).map((part) => decodeURIComponent(part));
-  } catch {
-    return null;
-  }
-  const [owner, repo, kind, ref, ...path] = parts;
-  if (!owner || !repo || !OWNER.test(owner) || !REPO.test(repo) || !path.every((part) => SEGMENT.test(part))) return null;
+  const parts = repositoryLinkParts(url);
+  if (!parts) return null;
+  const [owner, rawRepo, kind, ref, ...path] = parts;
+  const repo = rawRepo?.replace(/\.git$/i, "");
+  if (!owner || !repo || !repoName(`${owner}/${repo}`) || !path.every(repositorySegment)) return null;
   if (!kind) return { owner, repo, path: "" };
-  if (!ref || !SEGMENT.test(ref)) return null;
+  if (!ref || !repositoryRef(ref)) return null;
   if (kind === "tree") return { owner, repo, ref, path: path.join("/") };
-  if (kind === "blob" && (path.at(-1) === MANIFEST_NAMES.bot || path.at(-1) === MANIFEST_NAMES.department)) return { owner, repo, ref, path: path.slice(0, -1).join("/") };
+  const manifest = path.at(-1);
+  if ((kind === "blob" || kind === "raw") && (manifest === MANIFEST_NAMES.bot || manifest === MANIFEST_NAMES.department)) {
+    return { owner, repo, ref, path: path.slice(0, -1).join("/"), manifest };
+  }
   return null;
 }
 
@@ -166,28 +168,43 @@ async function fileBytes(session: Session, at: RepoFolder & { ref: string }, pat
   return bytes;
 }
 
+const repoManifestNames = (at: RepoFolder) => at.manifest ? [at.manifest] : at.path ? TEMPLATE_MANIFESTS : ROOT_TEMPLATE_MANIFESTS;
+const repoFolderName = (at: RepoFolder) => at.path.split("/").at(-1) || at.repo;
+
 /** The template folder at `at`, through the connection, with the public reader's caps; nothing is added. */
 export async function readRepoFolder(connection: Extract<GithubConnection, { ok: true }>, at: RepoFolder): Promise<ShareFolder> {
   const session = githubSession(connection);
   const ref = at.ref ?? (await defaultBranch(session, at.owner, at.repo)).branch;
-  const where = { ...at, ref };
-  for (const name of [MANIFEST_NAMES.bot, MANIFEST_NAMES.department]) {
-    const manifest = await fileBytes(session, where, name, MANIFEST_MAX_BYTES);
-    if (!manifest) continue;
-    const manifestText = new TextDecoder().decode(manifest);
-    const files: ShareFolderFiles = { [name]: manifestText };
-    let total = manifest.byteLength;
-    const named = namedFolderFiles(manifestText);
-    if (named.length + 1 > SHARE_FOLDER_MAX_FILES) throw new GithubTemplateError("This folder has too many files to be a template.");
-    for (const path of named) {
-      const body = await fileBytes(session, where, path, SHARE_FOLDER_MAX_BYTES - total);
-      if (!body) continue;
-      total += body.byteLength;
-      files[path] = path.startsWith("avatars/") ? body : new TextDecoder().decode(body);
+  const folder = await readRepositoryTemplate((path, limit) => fileBytes(session, { ...at, ref }, path, limit),
+    repoManifestNames(at), repoFolderName(at));
+  if (!folder) throw new GithubTemplateError("No bot.md or team.md was found in that folder.", 404);
+  return folder;
+}
+
+/** The GitHub sign-in on this computer, scoped by the caller to the workspace owner. */
+export async function readSignedInGithubFolder(at: RepoFolder, fetcher: typeof fetch = fetch): Promise<ShareFolder | null> {
+  const token = await githubToken();
+  if (!token || !/^[A-Za-z0-9_]+$/.test(token)) return null;
+  const signal = AbortSignal.timeout(45_000);
+  return readRepositoryTemplate(async (file, limit) => {
+    const path = encodeRepositoryPath([...at.path.split("/").filter(Boolean), ...file.split("/")]);
+    const url = new URL(`https://api.github.com/repos/${at.owner}/${at.repo}/contents/${path}`);
+    if (at.ref) url.searchParams.set("ref", at.ref);
+    try {
+      const response = await fetcher(url, { redirect: "error", signal, headers: {
+        accept: "application/vnd.github.raw+json", authorization: `Bearer ${token}`, "user-agent": "OpenMausBot-templates", "x-github-api-version": "2022-11-28",
+      } });
+      if (response.status === 401 || response.status === 403) {
+        await response.body?.cancel().catch(() => {});
+        if (response.status === 401) reportGithubAuthFailure();
+        return null;
+      }
+      return await readGithubBytes(response, limit);
+    } catch (error) {
+      if (error instanceof GithubTemplateError || error instanceof PackageFormatError) throw error;
+      throw new GithubTemplateError("Couldn't reach GitHub. Check that you're online and try again.", 502);
     }
-    return readShareFolder(files);
-  }
-  throw new GithubTemplateError("No bot.md or team.md was found in that folder.", 404);
+  }, repoManifestNames(at), repoFolderName(at), 4);
 }
 
 const toBase64 = (value: string | Uint8Array) => Buffer.from(typeof value === "string" ? new TextEncoder().encode(value) : value).toString("base64");

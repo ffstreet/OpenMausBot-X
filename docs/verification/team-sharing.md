@@ -4,7 +4,10 @@ A template is a folder (`bot.md` or `team.md`, `skills/<name>/SKILL.md`, `avatar
 memory, keys or connection addresses. A bot makes one of itself when asked in chat (the header Share sends the ask); a
 department's "…" → Share makes one at once. Publish sends it to the community repository through the MausBot Admin;
 without a MausBot sign-in the card offers Save folder… and GitHub's upload page instead. Import (+ → Import…) adds one
-from a GitHub link or a folder.
+from a GitHub or Gitea repository link or a local folder. Paste the link to the folder containing `bot.md` or `team.md`.
+Private GitHub repositories can use the workspace owner's GitHub sign-in on a local or self-hosted workspace, or GitHub
+in Apps. For a private Gitea repository, use its HTTPS link and a token with repository read access. A self-hosted
+OpenMausBot workspace owner can also use an internal Gitea address reachable from that workspace.
 
 Before anything leaves the computer, every text in a template loses home folders (`~`), the app's workspace folders
 (`<workspace>`), email addresses, phone numbers and the publisher's own names (`shared/publish-scrub.ts`); the card says
