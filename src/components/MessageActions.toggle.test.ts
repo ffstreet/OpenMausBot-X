@@ -13,7 +13,8 @@ const body = () => host.querySelector<HTMLElement>("p")!;
 const tray = () => host.querySelector<HTMLElement>('[data-testid="message-actions"]')!;
 const shown = () => tray().dataset.shown === "true";
 const more = () => tray().querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
-const items = () => [...host.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
+const sheet = () => document.getElementById(more().getAttribute("aria-controls") ?? "");
+const items = () => [...(sheet()?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
 
 const box = (top: number, height: number): DOMRect =>
   ({ top, bottom: top + height, height, left: 8, right: 48, width: 40, x: 8, y: top, toJSON() { return {}; } }) as DOMRect;
@@ -115,6 +116,7 @@ describe("message actions row", () => {
     expect(items().map((item) => item.textContent)).toEqual(["Pin message", "Show raw markdown"]);
     await pointer("pointerleave", row(), "mouse");
     expect(shown()).toBe(true);
+    await pointer("pointerdown", items()[0]!, "mouse");
     await act(async () => items()[0]!.click());
     expect(picked).toEqual(["pin"]);
     expect(items()).toHaveLength(0);
@@ -135,12 +137,12 @@ describe("message actions row", () => {
     });
 
     await act(async () => more().click());
-    const menu = host.querySelector("[role=menu]")!;
-    expect(menu.classList.contains("bottom-full")).toBe(true);
+    const menu = sheet()!;
+    expect(menu.style.top).toBe("91px");
 
     composerTop = 400;
     await act(async () => window.dispatchEvent(new Event("resize")));
-    expect(menu.classList.contains("top-full")).toBe(true);
+    expect(menu.style.top).toBe("212px");
   });
 
   it("closes the menu on Escape", async () => {
@@ -150,6 +152,14 @@ describe("message actions row", () => {
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
+    expect(items()).toHaveLength(0);
+    expect(document.activeElement).toBe(more());
+  });
+
+  it("closes the menu on a press outside it and its trigger", async () => {
+    await render();
+    await act(async () => more().click());
+    await pointer("pointerdown", body(), "mouse");
     expect(items()).toHaveLength(0);
   });
 
@@ -209,9 +219,7 @@ describe("message actions row", () => {
     try {
       await render();
       await act(async () => more().click());
-      const sheet = host.querySelector("[role=menu]")!;
-      expect(sheet.className).toContain("bottom-full");
-      expect(sheet.className).not.toContain("top-full");
+      expect(sheet()?.style.top).toBe("356px");
     } finally {
       rects.mockRestore();
       if (restoreHeight) Object.defineProperty(window, "innerHeight", restoreHeight);
