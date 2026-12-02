@@ -4,7 +4,8 @@ import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { checkServerIdentity } from "node:tls";
 import { isAbsolute, join } from "node:path";
-import { crc32, deflateSync } from "node:zlib";
+import { promisify } from "node:util";
+import { crc32, deflate } from "node:zlib";
 import { buttons, connect, encodings, Framebuffer, keysymFromChar, keysyms, security, type RfbClient } from "rfb2";
 import type { CloudComputerResult } from "./cloud-computer-tools.ts";
 import { controlRefusal, type ControlState } from "./control-client.ts";
@@ -55,12 +56,50 @@ function chunk(type: string, data: Buffer) {
   return Buffer.concat([header, payload, checksum]);
 }
 
-function encodePng(frame: Framebuffer) {
+const maxScreenshotBytes = 8_000_000;
+const compressPngRows = promisify(deflate);
+
+function filterPngRows(rows: Buffer, pixels: Buffer, rowBytes: number, height: number) {
+  const sub = Buffer.alloc(rowBytes);
+  const up = Buffer.alloc(rowBytes);
+  for (let y = 0; y < height; y++) {
+    const row = y * rowBytes;
+    const offset = y * (rowBytes + 1);
+    let subCost = 0;
+    let upCost = 0;
+    for (let x = 0; x < rowBytes; x++) {
+      const current = pixels[row + x]!;
+      const left = x >= 4 ? pixels[row + x - 4]! : 0;
+      const above = y > 0 ? pixels[row + x - rowBytes]! : 0;
+      const subByte = (current - left) & 0xff;
+      const upByte = (current - above) & 0xff;
+      sub[x] = subByte;
+      up[x] = upByte;
+      subCost += Math.min(subByte, 256 - subByte);
+      upCost += Math.min(upByte, 256 - upByte);
+    }
+    const useSub = subCost <= upCost;
+    rows[offset] = useSub ? 1 : 2;
+    (useSub ? sub : up).copy(rows, offset + 1);
+  }
+}
+
+async function encodePng(frame: Framebuffer) {
   const { width, height } = frame;
   const rowBytes = 4 * width;
   const pixels = frame.toRgba();
   const rows = Buffer.alloc((rowBytes + 1) * height);
   for (let y = 0; y < height; y++) pixels.copy(rows, y * (rowBytes + 1) + 1, y * rowBytes, (y + 1) * rowBytes);
+  // A PNG with just IHDR, IDAT and IEND adds 57 bytes to the compressed scanlines.
+  const pngOverhead = 57;
+  let compressed = await compressPngRows(rows, { level: 1 });
+  if (compressed.length + pngOverhead > maxScreenshotBytes) {
+    filterPngRows(rows, pixels, rowBytes, height);
+    compressed = await compressPngRows(rows, { level: 6 });
+  }
+  if (compressed.length + pngOverhead > maxScreenshotBytes) {
+    throw new Error("The remote screenshot is too large. Reduce the remote display resolution.");
+  }
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
@@ -69,7 +108,7 @@ function encodePng(frame: Framebuffer) {
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk("IHDR", header),
-    chunk("IDAT", deflateSync(rows, { level: 1 })),
+    chunk("IDAT", compressed),
     chunk("IEND", Buffer.alloc(0)),
   ]);
 }
@@ -79,6 +118,7 @@ const handshakeTimeoutMs = 20_000;
 const tunneledHandshakeTimeoutMs = 35_000;
 const actionTimeoutMs = 8_000;
 const tunneledActionTimeoutMs = 20_000;
+const tunneledScreenshotTimeoutMs = 40_000;
 
 const sshTunnelStartupMs = 12_000;
 
@@ -140,7 +180,8 @@ export class RemoteDesktop {
   get #tunnel() { return "kind" in this.#target && this.#target.kind === "vnc-ssh" ? this.#target : undefined; }
   get #handshakeTimeoutMs() { return this.#tunnel ? tunneledHandshakeTimeoutMs : handshakeTimeoutMs; }
   get #actionTimeoutMs() { return this.#tunnel ? tunneledActionTimeoutMs : actionTimeoutMs; }
-  get previewTimeoutMs() { return (this.#tunnel ? sshTunnelStartupMs : 0) + this.#handshakeTimeoutMs + this.#actionTimeoutMs; }
+  get #screenshotTimeoutMs() { return this.#tunnel ? tunneledScreenshotTimeoutMs : actionTimeoutMs; }
+  get previewTimeoutMs() { return (this.#tunnel ? sshTunnelStartupMs : 0) + this.#handshakeTimeoutMs + this.#screenshotTimeoutMs; }
 
   stop() {
     this.#life.abort();
@@ -223,10 +264,13 @@ export class RemoteDesktop {
       client.requestUpdate(false);
       await updated;
       if (!client.connected) throw new Error("The remote desktop disconnected before the screenshot.");
-      const png = encodePng(frame);
-      if (png.length > 8_000_000) throw new Error("The remote screenshot is too large. Reduce the remote display resolution.");
-      return { png: png.toString("base64"), format: "png", width: frame.width, height: frame.height };
-    });
+      const { width, height } = frame;
+      const png = await encodePng(frame);
+      signal.throwIfAborted();
+      this.#life.signal.throwIfAborted();
+      active();
+      return { png: png.toString("base64"), format: "png", width, height };
+    }, this.#screenshotTimeoutMs);
   }
 }
 
