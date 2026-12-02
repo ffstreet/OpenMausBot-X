@@ -81,6 +81,7 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
       setTaskActivity: (_botId: string, threadId: string) => { tasks.get(threadId)!.busy = false; },
       patchGroup: (groupId: string, patch: object) => Object.assign(groups.get(groupId)!, patch),
       setActivity: (botId: string) => { bots.get(botId)!.busy = false; },
+      setRoomActivity: (botId: string) => { bots.get(botId)!.busy = false; },
     },
     threadBusy: (_botId: string, threadId: string) => tasks.get(threadId)?.busy,
     botForThread: (botId: string, threadId: string) => directBots.get(threadId) ?? bots.get(botId),
@@ -94,7 +95,7 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
     cancelYourComputerAsks: (threadId: string, generation?: string) => {
       if (generation === undefined || yourComputerAsks.get(threadId) === generation) yourComputerAsks.delete(threadId);
     },
-    turnResources: { release() {} }, cloudComputerPower: { released() {} }, settlingResourceOwners: new Map(), turnComputerResources: new Map(), teamComputerTurns: new Map(),
+    turnResources: { release() {} }, remoteDesktops: { release() {} }, cloudComputerPower: { released() {} }, settlingResourceOwners: new Map(), turnComputerResources: new Map(), teamComputerTurns: new Map(),
     coordinator: { stopAwaitingDirect: (threadId: string) => { stopAwaiting.push(threadId); } },
     stopParkedCards: (threadId: string) => stoppedCards.push(threadId),
     cancelDirectTurnDispatch: (_botId: string, threadId: string) => cancelled.push(threadId),
@@ -311,7 +312,7 @@ function reloadFixture() {
       appendMessage: (threadId: string, message: { tool: { name: string } }) => log.push(`message:${threadId}:${message.tool.name}`),
       setTaskActivity: (_botId: string, threadId: string) => { threads.find(thread => thread.threadId === threadId)!.busy = false; },
       groupByThread: (threadId: string) => rooms.has(threadId) ? { id: `group-${threadId}` } : undefined,
-      patchGroup() {}, setActivity() {},
+      patchGroup() {}, setActivity() {}, setRoomActivity() {},
     },
     activeGroupSpeaker: () => undefined,
     threadBusy: (_botId: string, threadId: string) => threads.find(thread => thread.threadId === threadId)!.busy,
@@ -390,6 +391,7 @@ it("ends a room stopped by the harness with its cause, and one the person stoppe
       groupTurnOperations: new Map([["g", new Set([{ threadId: "room", cancellation: new AbortController() }])]]),
       finishGroupGoalRun: (_groupId: string, _operation: unknown, status: string, detail: string) => calls.push(`goal:${status}|${detail}`),
       markCancelledProviderHandshake() {},
+      drainQueuedSends() {},
     });
     vm.runInContext(ts.transpileModule(section("function cancelGroupTurnOperations(", "function groupProviderHandshakeStarted("),
       { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText, context);
@@ -398,11 +400,11 @@ it("ends a room stopped by the harness with its cause, and one the person stoppe
   };
   expect(run({ status: "stopped", detail: "Turn interrupted — provider settings changed.", byHarness: true })).toEqual([
     "assignments:g|room|Turn interrupted — provider settings changed.|failed",
-    "member-claims:room",
     "goal:stopped|Turn interrupted — provider settings changed.",
+    "member-claims:room",
   ]);
   expect(run()).toEqual([
     "cards-stopped:room", "stop-awaiting:room",
-    "assignments:g|room", "member-claims:room", "goal:stopped|Stopped by you.",
+    "assignments:g|room", "goal:stopped|Stopped by you.", "member-claims:room",
   ]);
 });

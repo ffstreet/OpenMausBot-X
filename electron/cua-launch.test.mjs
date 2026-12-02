@@ -266,7 +266,7 @@ describe.skipIf(process.platform !== "darwin" || Number(os.release().split(".")[
   });
 });
 
-for (const [releaseVersion, macos] of [["21.6.0", "12"], ["23.6.0", "14"]]) {
+for (const [releaseVersion, macos] of [["19.6.0", "10.15"], ["20.6.0", "11"]]) {
   it(`keeps the too-old-macOS reason on macOS ${macos} when the person retries`, async () => {
     vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
     vi.spyOn(os, "release").mockReturnValue(releaseVersion);

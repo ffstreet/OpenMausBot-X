@@ -408,7 +408,7 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
   }, 120_000);
 
   it("drains a person's queued message beside the bot's room turn, so a newer send cannot overtake it", async () => {
-    await limit(1);
+    await limit(2);
     const { botId, threads } = await botWithThreads(3);
     const [, first, second] = threads;
     const createdRoom = await api("POST", "/api/groups", {

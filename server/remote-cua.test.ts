@@ -1,4 +1,5 @@
 import { readFileSync, rmSync, statSync } from "node:fs";
+import { dirname } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RemoteCuaDesktop, remoteCuaConfig } from "./remote-cua.ts";
 
@@ -105,7 +106,7 @@ it("signs in with a password through SSH_ASKPASS, without batch mode, and keeps 
   try {
     await remote.prepare();
     const { args, env, options, flag, host } = launch();
-    identityDirs.add(env.OMB_REMOTE_SSH_PASSWORD_FILE.slice(0, env.OMB_REMOTE_SSH_PASSWORD_FILE.lastIndexOf("/")));
+    identityDirs.add(dirname(env.OMB_REMOTE_SSH_PASSWORD_FILE));
     expect(host).toBe("192.0.2.20");
     expect(options.has("BatchMode")).toBe(false);
     expect(options.get("PubkeyAuthentication")).toBe("no");
@@ -120,8 +121,10 @@ it("signs in with a password through SSH_ASKPASS, without batch mode, and keeps 
     expect(env.SSH_ASKPASS_REQUIRE).toBe("force");
     expect(env.SSH_ASKPASS).toBe(env.OMB_REMOTE_SSH_PASSWORD_FILE.replace(/password$/, "askpass"));
     expect(readFileSync(env.OMB_REMOTE_SSH_PASSWORD_FILE, "utf8")).toBe("fixture-only-password\n");
-    expect(statSync(env.OMB_REMOTE_SSH_PASSWORD_FILE).mode & 0o777).toBe(0o600);
-    expect(statSync(env.SSH_ASKPASS!).mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") {
+      expect(statSync(env.OMB_REMOTE_SSH_PASSWORD_FILE).mode & 0o777).toBe(0o600);
+      expect(statSync(env.SSH_ASKPASS!).mode & 0o777).toBe(0o700);
+    }
     expect(readFileSync(env.SSH_ASKPASS!, "utf8")).toContain("$OMB_REMOTE_SSH_PASSWORD_FILE");
     expect(readFileSync(options.get("UserKnownHostsFile")!, "utf8")).toBe("192.0.2.20 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample\n");
   } finally { remote.stop(); }
@@ -133,14 +136,16 @@ it("signs in with a private key in batch mode, pinning the host key only when on
     await remote.prepare();
     const { args, options, flag } = launch();
     const key = flag("-i")!;
-    identityDirs.add(key.slice(0, key.lastIndexOf("/")));
+    identityDirs.add(dirname(key));
     expect(options.get("BatchMode")).toBe("yes");
     expect(options.get("IdentitiesOnly")).toBe("yes");
     expect(options.get("IdentityAgent")).toBe("none");
     expect(options.get("UserKnownHostsFile")).toBe("~/.ssh/known_hosts");
     expect(options.get("StrictHostKeyChecking")).toBe("yes");
     expect(readFileSync(key, "utf8")).toBe("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n");
-    expect(statSync(key).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect(statSync(key).mode & 0o777).toBe(0o600);
+    }
     expect(args.join(" ")).not.toContain("BEGIN OPENSSH");
     expect(flag("-l")).toBe("fixture-user");
   } finally { remote.stop(); }
@@ -164,7 +169,7 @@ it("removes the temporary password and key files when stopped", async () => {
   const remote = new RemoteCuaDesktop({ kind: "cua", sshHost: "192.0.2.20", identity: { kind: "password", username: "fixture-user", password: "fixture-only-password" } });
   await remote.prepare();
   const { env } = launch();
-  const dir = env.OMB_REMOTE_SSH_PASSWORD_FILE.slice(0, env.OMB_REMOTE_SSH_PASSWORD_FILE.lastIndexOf("/"));
+  const dir = dirname(env.OMB_REMOTE_SSH_PASSWORD_FILE);
   expect(statSync(dir).isDirectory()).toBe(true);
   remote.stop();
   await new Promise(resolve => setTimeout(resolve, 100));

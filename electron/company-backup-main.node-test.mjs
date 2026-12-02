@@ -62,6 +62,7 @@ function fixture() {
     createOrgLibrary: options => { f.libraryOptions = options; return f.library; },
     managedDesktopRelay: { sendLibrary: async (proc, library) => { f.librarySent.push({ proc, library }); } },
     installCloudPlanIpc: () => {},
+    registerDesktopUpdateOffer: () => {}, updaterConfigured: () => false, localWorkspaceOnly: () => {}, senderIsLocal: () => false, dialog: {}, shell: {}, nativeT: () => "", slog: () => {},
     createCompanyBackupSchedule: options => {
       f.scheduleOptions = options;
       return createCompanyBackupSchedule({ ...options, now: () => f.now,

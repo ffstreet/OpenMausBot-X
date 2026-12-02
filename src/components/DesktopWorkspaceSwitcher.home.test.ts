@@ -35,11 +35,11 @@ it("in a window whose home is My Cloud, names it as the top bar does: its own na
   const label = () => host.querySelector("[data-cloud-home-indicator]")?.textContent ?? "";
   for (const props of [{ cloudHome: true }, { cloudHome: true, inline: true, pill: true }]) {
     await show({ ...home, name: "Juniper Cloud" }, props);
-    expect(label(), JSON.stringify(props)).toBe("Juniper Cloud");
+    await vi.waitFor(() => expect(label(), JSON.stringify(props)).toBe("Juniper Cloud"));
     await show({ ...home, name: "Juniper Cloud" }, { ...props, place: "Acme Labs" });
-    expect(label(), JSON.stringify(props)).toBe("Acme Labs");
+    await vi.waitFor(() => expect(label(), JSON.stringify(props)).toBe("Acme Labs"));
     await show({ ...home, name: "My Cloud" }, props);
-    expect(label(), JSON.stringify(props)).toBe("My Cloud");
+    await vi.waitFor(() => expect(label(), JSON.stringify(props)).toBe("My Cloud"));
   }
 });
 
