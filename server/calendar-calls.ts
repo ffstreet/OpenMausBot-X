@@ -7,6 +7,13 @@ import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { startDueTimer, type DueTimer } from "./due-timer.ts";
 import { nextOccurrence } from "./routines.ts";
+import type { GroupRecord } from "./store.ts";
+
+export function sameCalendarRoster(group: Pick<GroupRecord, "dm" | "memberIds">, botIds: readonly string[]): boolean {
+  if (group.dm || group.memberIds.length !== botIds.length) return false;
+  const wanted = new Set(botIds);
+  return group.memberIds.every((id) => wanted.has(id));
+}
 
 export type CalendarCallSchedule =
   | { type: "once"; at: number }

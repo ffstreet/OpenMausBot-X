@@ -1805,11 +1805,7 @@ export class Store {
   }
 
   private keepMessageFolders(threadId: string, cwd: string | null): void {
-    const thread = this.thread(threadId);
-    persistMessageFolders(threadId, cwd);
-    for (const message of thread.messages) {
-      if (message.role === "bot" && message.kind === "text" && message.fileCwd === undefined) message.fileCwd = cwd;
-    }
+    persistMessageFolders(threadId, cwd, this.thread(threadId).messages);
   }
 
   applyTaskCwd(botId: string, threadId: string): void {
