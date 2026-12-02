@@ -1,6 +1,7 @@
 import { approvalModeOptions } from "@/lib/approval-mode-options";
 import { t } from "@/lib/i18n";
-import { useStore, type Group } from "@/state/store";
+import type { Group } from "@/state/store";
+import { useStoreDispatch } from "@/state/store-select";
 import type { ApprovalMode } from "../../../shared/approval-mode";
 import { Card, RadioRow } from "../bot-panel/rows";
 
@@ -15,7 +16,7 @@ export function roomApprovalLabel(mode: ApprovalMode | null | undefined): string
 
 /** The room's own approval level: every bot that answers in this topic runs at it. */
 export function RoomApprovalLevel({ group }: { group: Group }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const current = group.approvalMode ?? undefined;
   const options = approvalModeOptions().filter((option) => ROOM_LEVELS.includes(option.mode));
   const choose = (mode: ApprovalMode | null) => {
