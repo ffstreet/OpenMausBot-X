@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
 import { en, type LocaleKey } from "@/locales";
 import { api } from "@/state/store";
+import { Select } from "./Select";
 import { SettingsGroup, SettingsRows } from "./SettingsPrimitives";
 
 export type RemoteDesktopSummary = {
@@ -157,25 +158,25 @@ export function RemoteDesktopSettings() {
           {field("name", t("remoteDesktop.name"), { required: true })}
           <label className="grid gap-1">
             {t("remoteDesktop.protocol")}
-            <select className={inputClass} value={draft.kind} onChange={event => {
+            <Select className="w-full" value={draft.kind} onChange={event => {
               const kind = event.target.value as Draft["kind"];
               setEditor({ id: editor.id, draft: { ...draftOf(), name: draft.name, kind } });
             }}>
               <option value="vnc">VNC</option>
               <option value="vnc-ssh">{t("remoteDesktop.vncSsh")}</option>
               <option value="cua">{t("remoteDesktop.macSsh")}</option>
-            </select>
+            </Select>
           </label>
           {draft.kind === "cua" && <label className="grid gap-1">
             {tr("auth")}
-            <select className={inputClass} value={draft.auth} onChange={event => {
+            <Select className="w-full" value={draft.auth} onChange={event => {
               const auth = event.target.value as Auth;
               setEditor({ ...editor, draft: { ...draft, auth, username: "", password: "", privateKey: "", hostKey: "", autoUnlock: false } });
             }}>
               <option value="alias">{tr("authAlias")}</option>
               <option value="password">{tr("authPassword")}</option>
               <option value="key">{tr("authKey")}</option>
-            </select>
+            </Select>
           </label>}
           {field("host", t(draft.kind === "vnc-ssh" ? "remoteDesktop.sshHost"
             : draft.kind === "cua" && draft.auth === "alias" ? "remoteDesktop.sshAlias" : "remoteDesktop.host"), { required: true })}
