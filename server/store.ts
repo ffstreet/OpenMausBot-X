@@ -801,6 +801,10 @@ export class Store {
       if (busyBotId && busyBotId !== group.busyBotId) group.turnStartedAt = Date.now();
       else if (!busyBotId) delete group.turnStartedAt;
       group.busyBotId = busyBotId ?? null;
+      if (Object.keys(stored).length === 0) {
+        this.emit({ type: "group", groupId: group.id });
+        return group;
+      }
     }
     this.commitGroupChange(group, group.dm ? "the chat's settings" : "the room's settings", () => {
       Object.assign(group, stored);
