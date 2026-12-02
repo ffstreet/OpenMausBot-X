@@ -9695,6 +9695,13 @@ async function runClaimedGroupMemberTurn(
     reportDispatchError(message);
     return true;
   }
+  if (boatLifecycleBusyBots.has(readyBot.id)) {
+    if (orchestration) { orchestration.result.outcome = "busy"; return true; }
+    const message = serverLine(threadLanguage(threadId), "server.rooms.cloudComputerChanging", { bot: readyBot.name });
+    store.appendMessage(threadId, { role: "bot", kind: "activity", from: { botId: readyBot.id, name: readyBot.name, color: readyBot.color }, tool: { name: message, ok: false } });
+    reportDispatchError(message);
+    return true;
+  }
   roomSpeaker = { botId: bot.id, name: bot.name, color: bot.color, since: Date.now(),
     execution: operation?.stoppedContinuation ? undefined : topicExecution };
   groupSpeakers.set(threadId, roomSpeaker);
@@ -9724,9 +9731,8 @@ async function runClaimedGroupMemberTurn(
   const roomComputer = turnComputerPlan(readyBot, topicExecution, stoppedExecution, instance, builtInBrowserEnabled(cfg), inherited?.id);
   const roomPlan = roomComputer.plan, roomTeamComputer = roomComputer.teamComputerId ? inherited : undefined;
   const roomCloudProvider = stoppedExecution?.cloudBackend ?? (!roomTeamComputer && readyBot.cloudBackend === "vps" ? "vps" : "box");
-  if (roomPlan.computer === "cloud" && (computerProviderConfigTransitions.has(roomCloudProvider) || boatLifecycleBusyBots.has(readyBot.id))) {
-    const key = computerProviderConfigTransitions.has(roomCloudProvider) ? "server.rooms.providerUpdating" : "server.rooms.cloudComputerChanging";
-    throw new Error(serverLine(threadLanguage(threadId), key, { bot: readyBot.name }));
+  if (roomPlan.computer === "cloud" && computerProviderConfigTransitions.has(roomCloudProvider)) {
+    throw new Error(serverLine(threadLanguage(threadId), "server.rooms.providerUpdating", { bot: readyBot.name }));
   }
   if (roomPlan.pinned && (roomGuestConfined || roomLinkLimited)) throw new Error("This turn cannot use a room topic's explicitly selected computer.");
   const roomKind = roomTeamComputer ? "box" : roomPlan.computer === "local" ? "thisComputer" : roomPlan.computer === "vm" ? "localVm"
