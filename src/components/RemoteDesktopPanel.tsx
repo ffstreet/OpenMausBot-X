@@ -4,6 +4,7 @@ import { t } from "@/lib/i18n";
 import { remoteScreenshotSource } from "@/lib/remote-desktop";
 import { api } from "@/state/store";
 import { remoteDesktopName, remoteDesktopsPath, type RemoteDesktopSummary } from "./RemoteDesktopSettings";
+import { Select } from "./Select";
 
 export function useRemoteDesktops(config: object | null | undefined) {
   const [desktops, setDesktops] = useState<RemoteDesktopSummary[]>([]);
@@ -31,8 +32,8 @@ export function RemoteDesktopPicker({ desktops, label, id, disabled, fallback, o
 }) {
   return <label className="grid gap-1 text-[12px] text-ink-secondary">
     {label}
-    <select
-      className="w-full rounded-lg border border-hairline bg-panel px-2 py-2 text-[13px] text-ink disabled:opacity-50"
+    <Select
+      className="w-full"
       disabled={disabled}
       value={id ?? ""}
       onChange={event => onSelect(event.target.value)}
@@ -40,7 +41,7 @@ export function RemoteDesktopPicker({ desktops, label, id, disabled, fallback, o
       <option value="">{fallback}</option>
       {id && !desktops.some(desktop => desktop.id === id) && <option value={id} disabled>{t("remoteDesktop.missing")}</option>}
       {desktops.map(desktop => <option value={desktop.id} key={desktop.id}>{remoteDesktopName(desktop)}</option>)}
-    </select>
+    </Select>
   </label>;
 }
 
