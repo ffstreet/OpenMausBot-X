@@ -1,4 +1,3 @@
-// probe
 // A room may carry an approval level of its own: every bot that answers in that topic runs at it. A conversation
 // moved into the room asks, because it brought its own history along, unless the room carries a level.
 import type { ApprovalMode } from "../shared/approval-mode.ts";
