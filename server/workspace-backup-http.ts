@@ -8,10 +8,10 @@ import { z } from "zod";
 import type { WorkspaceBackupExportStatus } from "../shared/workspace-backup.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
 import {
-  createWorkspaceBackup, stageWorkspaceBackup, commitPendingWorkspaceRestore,
+  applyPendingWorkspaceRestore, createWorkspaceBackup, readLastWorkspaceRestore, stageWorkspaceBackup, commitPendingWorkspaceRestore,
   MAX_WORKSPACE_BACKUP_UPLOAD_BYTES,
   removeWorkspaceBackupJob,
-  type WorkspaceBackupSummary,
+  type WorkspaceBackupSummary, type WorkspaceRestoreResult,
 } from "./workspace-backup.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { userErrorFields } from "./user-errors.ts";
@@ -43,6 +43,18 @@ export function isWorkspaceBackupSessionControl(method: string, path: string): b
   return (method === "GET" && path === "/api/auth/sessions") ||
     (method === "POST" && path === "/api/auth/logout") ||
     (method === "DELETE" && /^\/api\/auth\/sessions\/[\w-]+$/.test(path));
+}
+
+export function restoreWorkspaceAtBoot(dataDir: string): { workspaceRestore: WorkspaceRestoreResult; restoredAtStart?: string } {
+  if (!existsSync(join(dataDir, ".backups"))) return { workspaceRestore: { restored: false } };
+  const result = applyPendingWorkspaceRestore(dataDir);
+  if (result.restored) return { workspaceRestore: result, restoredAtStart: result.id };
+  return { workspaceRestore: result.rolledBack ? result : readLastWorkspaceRestore(dataDir) ?? result };
+}
+
+export function sameWorkspaceBackupAdmin(current: RequestAuth | null, original: RequestAuth): boolean {
+  return Boolean(current?.scopes.includes("admin") && current.kind === original.kind &&
+    (current.kind !== "session" || (original.kind === "session" && current.session.id === original.session.id)));
 }
 
 /** Admin-only; passwords and raw credential metadata never appear in URLs, responses, logs or broadcasts. */

@@ -45,6 +45,7 @@ writeFileSync(
     {
       name: "openmausbot",
       version: app.version,
+      ombSystemdUpdate: 1,
       description: "Run the OpenMausBot server anywhere and pair your devices to it",
       license: "Apache-2.0",
       type: "module",

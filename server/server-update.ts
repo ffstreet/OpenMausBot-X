@@ -1,15 +1,9 @@
-// The server's half of the Update server button. A server in a container cannot replace its own image, so it only leaves
-// a file in the request folder its host gave it; root's deploy/update-runner.sh on the host sees the file, runs update.sh
-// as an owner would and writes how that ended into the status folder, which this container sees read-only.
-//
-// SECURITY: the runner never reads the request file. Whatever is written here, the host runs root's copy of `update.sh`
-// with no argument but the install's folder: the stable version, only when the running image's own label is older, a
-// copy of the data first, a rollback when the new version is not healthy. No version, image, URL, flag or path from a
-// client or from this server reaches the host. The route is an admin's only, but the folder is the server's user's:
-// until the bots' sandbox is on for self-hosted servers, a bot can leave the same file, and gets that same update.
+// SECURITY: the host treats the request file as a signal and never reads its contents. Only the host chooses the release
+// and what to run. A process that can write as the server user can make the same request as the admin route.
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type { ServerUpdateOutcome, ServerUpdateReason, ServerUpdateRun, ServerUpdateStatus } from "../shared/server-update.ts";
 import { appendAdminAction, type AdminActor } from "./admin-activity.ts";
@@ -34,7 +28,8 @@ export type HostResult = "updated" | "rolled-back" | "rollback-failed" | ServerU
 const RESULTS: readonly HostResult[] = ["updated", "rolled-back", "rollback-failed", ...REASONS];
 
 /** `release`: the running image is labelled with a released version (false for a build of main). */
-export interface HostRunner { layout: "installer" | "compose"; dir: string; held: boolean; release: boolean }
+interface RunnerFacts { dir: string; held: boolean; release: boolean }
+export type HostRunner = RunnerFacts & ({ layout: "installer" | "compose" } | { layout: "systemd"; repo: string });
 export interface HostRun { run: number; state: "running" | "done"; result?: HostResult; at: number; version?: string; detail?: string }
 export interface HostFacts {
   runner: HostRunner | null;
@@ -68,8 +63,12 @@ export function parseRunner(text: string | null): HostRunner | null {
   const f = fields(text);
   const layout = f.get("layout");
   const dir = f.get("dir");
-  if ((layout !== "installer" && layout !== "compose") || !dir || !/^\/[A-Za-z0-9/._-]{0,200}$/.test(dir)) return null;
-  return { layout, dir, held: f.get("held") === "yes", release: f.get("release") !== "no" };
+  if (!dir || !/^\/[A-Za-z0-9/._-]{0,200}$/.test(dir)) return null;
+  const base = { dir, held: f.get("held") === "yes", release: f.get("release") !== "no" };
+  if (layout === "installer" || layout === "compose") return { ...base, layout };
+  const repo = f.get("repo");
+  if (layout === "systemd" && repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return { ...base, layout, repo };
+  return null;
 }
 
 export function parseRun(text: string | null): HostRun | null {
@@ -84,7 +83,7 @@ export function parseRun(text: string | null): HostRun | null {
   const version = f.get("version");
   const detail = f.get("detail");
   return {
-    run, state, at: at * 1000, ...(state === "done" ? { result } : {}), ...(version && /^\d+\.\d+\.\d+$/.test(version) ? { version } : {}),
+    run, state, at: at * 1000, ...(state === "done" ? { result } : {}), ...(version && /^\d+\.\d+\.\d+(?:-x[1-9]\d*)?$/.test(version) ? { version } : {}),
     ...(detail && /^\/[A-Za-z0-9/._-]{0,200} [A-Za-z0-9._-]{1,64}:[A-Za-z0-9._-]{1,64} [0-7]{3,4}$/.test(detail) ? { detail } : {}),
   };
 }
@@ -149,18 +148,22 @@ export function serverUpdateStatus(input: {
   now: number;
   /** The update check follows the stable channel, as update.sh does; with OMB_UPDATE_CHANNEL=newest it does not. */
   followsStable?: boolean;
+  systemdEnabled?: boolean;
 }): ServerUpdateStatus {
   const { install, check, facts, pending, version, now } = input;
   const base = { current: version, available: check?.available === true, ...(check?.latest ? { latest: check.latest } : {}), activeTurns: input.activeTurns };
   if (install === "desktop" || install === "managed") return { ...base, mode: "none" };
-  const runner = install === "docker" && facts.writable ? facts.runner : null;
+  const runner = facts.writable ? facts.runner : null;
   const run = runOf(pending, facts.last, version, now);
   const retryAt = pending && now - pending.at < REQUEST_GAP_MS ? pending.at + REQUEST_GAP_MS : undefined;
   const extra = { ...(run ? { run } : {}), ...(retryAt ? { retryAt } : {}) };
-  if (runner && !runner.release) {
+  if (input.systemdEnabled && runner?.layout === "systemd") {
+    return { ...base, ...extra, runner: "systemd", mode: runner.held ? "held" : "button", logs: "sudo journalctl -u openmausbot-systemd-update.service -n 50" };
+  }
+  if (install === "docker" && runner && runner.layout !== "systemd" && !runner.release) {
     return { ...base, ...extra, mode: "command", why: "unreleased", command: `cd ${runner.dir} && sudo ./update.sh` };
   }
-  if (runner && input.followsStable !== false) {
+  if (install === "docker" && runner && runner.layout !== "systemd" && input.followsStable !== false) {
     const own = {
       command: `cd ${runner.dir} && sudo ./update.sh`, rollback: `cd ${runner.dir} && sudo ./update.sh --rollback`,
       logs: `cd ${runner.dir} && sudo docker compose logs --tail 50 omb`, setup: `cd ${runner.dir} && sudo ./update-runner.sh --install`,
@@ -185,6 +188,7 @@ export function createServerUpdater(options: {
   check(): Promise<UpdateCheck>;
   activeTurns(): number;
   followsStable?: boolean;
+  systemdEnabled?: boolean;
   now?: () => number;
 }): ServerUpdater {
   const now = options.now ?? Date.now;
@@ -195,7 +199,7 @@ export function createServerUpdater(options: {
     const check = await options.check().catch(() => null);
     const facts = readHostFacts(options.dir);
     const pending = readPending(options.dataDir);
-    const answer = serverUpdateStatus({ install: options.install, check, facts, pending, version: options.version, activeTurns: options.activeTurns(), now: now(), followsStable: options.followsStable });
+    const answer = serverUpdateStatus({ install: options.install, check, facts, pending, version: options.version, activeTurns: options.activeTurns(), now: now(), followsStable: options.followsStable, systemdEnabled: options.systemdEnabled });
     // A request the host never took is withdrawn, so a runner switched on later does not act on an old press.
     if (answer.run?.outcome === "not-started" && requestFile) rmSync(requestFile, { force: true, recursive: true });
     return answer;
@@ -216,7 +220,7 @@ export function createServerUpdater(options: {
     writePending(options.dataDir, pending);
     try {
       // The host's last answer named an older stable version than this server's own check: it is checked, not reused.
-      if (last?.result === "updated" && last.version && current.latest && isNewerVersion(current.latest, last.version)) {
+      if (current.runner !== "systemd" && last?.result === "updated" && last.version && current.latest && isNewerVersion(current.latest, last.version)) {
         writeFileSync(join(options.dir!, "request", "fresh"), "", { mode: 0o600 });
       }
       rmSync(requestFile, { force: true, recursive: true });
@@ -242,4 +246,19 @@ export function createServerUpdater(options: {
       return next;
     },
   };
+}
+
+export function systemdUpdateRunner(install: InstallKind, dir = process.env[SERVER_UPDATE_DIR_ENV]?.trim()) {
+  if ((process.platform !== "linux" || process.arch !== "x64") || !dir || (install !== "npm" && install !== "unknown")) return null;
+  const runner = parseRunner(readText(join(dir, "status", "runner")));
+  return runner?.layout === "systemd" ? runner : null;
+}
+
+export function systemdUpdateDrainMarker(install: InstallKind): string | undefined {
+  const dir = process.env[SERVER_UPDATE_DIR_ENV]?.trim();
+  if (dir && systemdUpdateRunner(install, dir)) return join(dir, "status", "draining");
+}
+
+export async function holdSystemdUpdateDrain(marker: string): Promise<void> {
+  while (existsSync(marker)) await delay(500, undefined, { ref: false });
 }

@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for a request to update OpenMausBot-X
+
+[Path]
+PathExists=/var/lib/openmausbot-update/request/request
+
+[Install]
+WantedBy=multi-user.target

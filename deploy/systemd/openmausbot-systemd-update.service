@@ -1,0 +1,11 @@
+[Unit]
+Description=Apply an OpenMausBot-X server update requested by an administrator
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/openmausbot-systemd-update.conf
+ExecStart=/usr/local/sbin/openmausbot-systemd-update
+ExecStopPost=/usr/local/sbin/openmausbot-systemd-update --recover
+TimeoutStartSec=12min
+TimeoutStopSec=4min

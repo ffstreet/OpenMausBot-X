@@ -170,7 +170,7 @@ export function ServerUpdateRow({ title }: { title: string }) {
       <ConfirmDialog
         open={confirming}
         title={t("serverUpdate.confirmTitle")}
-        body={serverUpdateConfirmBody(status?.activeTurns ?? 0)}
+        body={serverUpdateConfirmBody(status?.activeTurns ?? 0, status?.runner)}
         confirmLabel={t("serverUpdate.updateServer")}
         onCancel={() => setConfirming(false)}
         onConfirm={() => {

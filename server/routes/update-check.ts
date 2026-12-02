@@ -1,13 +1,14 @@
 // GET /api/updates/check: whether a newer version exists, and how this install is updated. Read-only, so client sessions may ask.
 // ?fresh=1 is a press of Check for updates, which skips the hour-long cache (server/update-check.ts).
 // GET and POST /api/updates/server: the Update server button, for an admin's session only (server/server-update.ts).
+import { existsSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 
 import type { AdminActor } from "../admin-activity.ts";
 import { serverVersion } from "../environment.ts";
 import { SERVER_ROOT } from "../proxy-paths.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { createServerUpdater, SERVER_UPDATE_DIR, SERVER_UPDATE_DIR_ENV, type ServerUpdater } from "../server-update.ts";
+import { createServerUpdater, holdSystemdUpdateDrain, SERVER_UPDATE_DIR, SERVER_UPDATE_DIR_ENV, systemdUpdateDrainMarker, systemdUpdateRunner, type ServerUpdater } from "../server-update.ts";
 import { createUpdateChecker, forkIncludePrerelease, forkUpdateRepo, installKind, updateChannel, updateSources, type UpdateCheck } from "../update-check.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -44,15 +45,24 @@ export function createUpdateCheckRoutes(deps: UpdateCheckRouteDeps): RouteHandle
   };
 }
 
-export function serverUpdateChecker(where: { desktopManaged: boolean; managed: boolean }): (options?: { fresh?: boolean; includeDesktop?: boolean }) => Promise<UpdateCheck> {
-  return createUpdateChecker({
+function updateCheckerFor(install: ReturnType<typeof installKind>) {
+  const runner = systemdUpdateRunner(install);
+  const channel = updateChannel();
+  const sources = runner ? ["fork" as const] : updateSources();
+  const check = createUpdateChecker({
     current: serverVersion(),
-    install: installKind({ ...where, serverRoot: SERVER_ROOT }),
-    channel: updateChannel(),
-    sources: updateSources(),
-    forkRepo: forkUpdateRepo(),
-    includeForkPrerelease: forkIncludePrerelease(),
+    install,
+    channel,
+    sources,
+    forkRepo: runner?.repo ?? forkUpdateRepo(),
+    includeForkPrerelease: !runner && forkIncludePrerelease(),
+    forkLinuxOnly: Boolean(runner),
   });
+  return { check, systemdEnabled: Boolean(runner), followsStable: channel === "stable" && sources.length === 1 && sources[0] === "official" };
+}
+
+export function serverUpdateChecker(where: { desktopManaged: boolean; managed: boolean }): (options?: { fresh?: boolean; includeDesktop?: boolean }) => Promise<UpdateCheck> {
+  return updateCheckerFor(installKind({ ...where, serverRoot: SERVER_ROOT })).check;
 }
 
 /** Both routes' parts for this server: one shared check, and the button where the install has one. */
@@ -64,18 +74,38 @@ export function updateRouteDeps(where: {
   actor(auth: RequestAuth, req: IncomingMessage): AdminActor;
 }): UpdateCheckRouteDeps {
   const install = installKind({ ...where, serverRoot: SERVER_ROOT });
-  const channel = updateChannel();
-  const sources = updateSources();
-  const check = createUpdateChecker({
-    current: serverVersion(),
-    install,
-    channel,
-    sources,
-    forkRepo: forkUpdateRepo(),
-    includeForkPrerelease: forkIncludePrerelease(),
-  });
+  const { check, followsStable, systemdEnabled } = updateCheckerFor(install);
   const dir = process.env[SERVER_UPDATE_DIR_ENV]?.trim() || (install === "docker" ? SERVER_UPDATE_DIR : undefined);
-  const followsOfficialStable = channel === "stable" && sources.length === 1 && sources[0] === "official";
-  const server = createServerUpdater({ dir, dataDir: where.dataDir, install, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable: followsOfficialStable });
+  const server = createServerUpdater({ dir, dataDir: where.dataDir, install, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable, systemdEnabled });
   return { check, server, actor: where.actor };
+}
+
+export function createSystemdUpdateGate(where: { desktopManaged: boolean; managed: boolean }, exclusive: (work: () => Promise<void>) => Promise<void>) {
+  const marker = systemdUpdateDrainMarker(installKind({ ...where, serverRoot: SERVER_ROOT }));
+  const draining = () => Boolean(marker && existsSync(marker));
+  const drainRequest = (method: string, path: string) => method === "POST" && path === "/api/updates/server/drain";
+  const route: RouteHandler = async ({ res, path, method, json, auth }) => {
+    if (!marker || !draining() || !drainRequest(method, path)) return PASS;
+    if (auth.kind !== "loopback") return json(res, 403, { error: "The host updater must prepare the restart." });
+    return exclusive(async () => {
+      if (!draining()) return json(res, 409, { error: "The update request expired." });
+      json(res, 200, { ready: true });
+      await holdSystemdUpdateDrain(marker);
+    });
+  };
+  const startup = marker && draining() ? holdSystemdUpdateDrain(marker) : null;
+  return {
+    route,
+    refusal(method: string, path: string) {
+      return draining() && method !== "GET" && method !== "HEAD" && !drainRequest(method, path);
+    },
+    exempt(method: string, path: string) {
+      return draining() && (drainRequest(method, path) || (method === "GET" && path === "/api/updates/server"));
+    },
+    startup,
+    whenReady(start: () => void) {
+      if (startup) void startup.then(start);
+      else start();
+    },
+  };
 }

@@ -146,6 +146,11 @@ const REASON_TEXT: Record<ServerUpdateReason, LocaleKey> = {
 
 /** The command each reason names, from what the server said. */
 function reasonText(reason: ServerUpdateReason, status: ServerUpdateStatus, run?: ServerUpdateStatus["run"]): string {
+  if (status.runner === "systemd") {
+    if (reason === "busy") return t("serverUpdate.systemdBusy");
+    if (reason === "no-room") return t("serverUpdate.systemdNoRoom");
+    if (reason === "refused" || reason === "failed") return t("serverUpdate.systemdLog", { command: status.logs ?? "" });
+  }
   const command = reason === "stale" || reason === "unsafe" ? status.setup : status.command;
   const [folder, owners, mode] = run?.detail?.split(" ") ?? [];
   return t(REASON_TEXT[reason], {
@@ -166,13 +171,14 @@ export function runNote(status: ServerUpdateStatus | null): Pick<ServerUpdateVie
   switch (run?.outcome) {
     case "updated": return { note: t("serverUpdate.updated", { version: run.to ?? status!.current }) };
     case "unchanged": return { note: t("serverUpdate.unchanged") };
-    case "rolled-back": return { note: `${t("serverUpdate.rolledBack", { version: run.from })} ${t("serverUpdate.rolledBackDetail")}`, noteTone: "danger" };
+    case "rolled-back": return { note: `${t("serverUpdate.rolledBack", { version: run.from })} ${status!.runner === "systemd" ? t("serverUpdate.systemdLog", { command: status!.logs ?? "" }) : t("serverUpdate.rolledBackDetail")}`, noteTone: "danger" };
     case "rollback-failed": {
-      const detail = status!.rollback ? ` ${t("serverUpdate.runOnServer", { command: status!.rollback })}` : "";
+      const command = status!.rollback ?? status!.logs;
+      const detail = command ? ` ${t("serverUpdate.runOnServer", { command })}` : "";
       return { note: `${t("serverUpdate.rollbackFailed")}${detail}`, noteTone: "danger" };
     }
     case "not-changed": return { note: `${t("serverUpdate.notChanged")} ${reasonText(run.reason ?? "failed", status!, run)}`, noteTone: "danger" };
-    case "not-started": return { note: `${t("serverUpdate.notStarted")} ${t("serverUpdate.runOnServer", { command: "systemctl status openmausbot-update.path" })}`, noteTone: "danger" };
+    case "not-started": return { note: `${t("serverUpdate.notStarted")} ${t("serverUpdate.runOnServer", { command: status?.runner === "systemd" ? "systemctl status openmausbot-systemd-update.path" : "systemctl status openmausbot-update.path" })}`, noteTone: "danger" };
     default: return {};
   }
 }
@@ -238,7 +244,8 @@ export function serverUpdateView(input: {
 }
 
 /** The confirm before Update server: the server restarts and running work stops, with how much is running now. */
-export function serverUpdateConfirmBody(activeTurns: number): string {
+export function serverUpdateConfirmBody(activeTurns: number, runner?: ServerUpdateStatus["runner"]): string {
+  if (runner === "systemd") return t("serverUpdate.systemdConfirm");
   const busy = activeTurns > 0 ? t(activeTurns === 1 ? "serverUpdate.confirmBusy.one" : "serverUpdate.confirmBusy.other", { count: activeTurns }) : "";
   return [t("serverUpdate.confirmBody"), busy].filter(Boolean).join(" ");
 }

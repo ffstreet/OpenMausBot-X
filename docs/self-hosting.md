@@ -2062,6 +2062,69 @@ whole `/data` volume includes the CLI homes. See the
 [backup and restore instructions](deploy-vps.md#back-up) for the exact scope
 and stop/start commands.
 
+### Update a versioned Linux installation from Settings
+
+The systemd updater supports Linux x86_64 installations with
+`/opt/omb/current` pointing to `/opt/omb/versions/<version>` and
+`openmausbot.service` launching `current/cli.js`. Install a version that
+includes this feature before enabling the button. The installer needs Bash,
+curl, jq, rsync, sqlite3, GNU core utilities, and Node 24 with npm.
+
+From the release's source checkout, install the host files as root:
+
+```sh
+sudo install -d -m 0755 /var/lib/openmausbot-update /var/lib/openmausbot-update/status
+sudo install -d -m 0700 /var/lib/openmausbot-update/request
+sudo install -m 0755 deploy/systemd/update-runner.sh /usr/local/sbin/openmausbot-systemd-update
+sudo install -m 0644 deploy/systemd/openmausbot-systemd-update.{path,service} /etc/systemd/system/
+sudo tee /var/lib/openmausbot-update/status/runner >/dev/null <<'EOF'
+layout=systemd
+dir=/opt/omb
+repo=ffstreet/OpenMausBot-X
+EOF
+sudo chmod 0644 /var/lib/openmausbot-update/status/runner
+```
+
+If the service uses a dedicated user, give that user ownership of the
+`request` directory. Keep the parent directory, `status`, the updater
+executable and its configuration owned by root. Set the following in the
+root-owned `/etc/openmausbot-systemd-update.conf`, using the actual data path
+and loopback port. `OMB_BACKUP_DIR` can point to a separate mounted disk.
+It must have room for a complete copy of the data directory, including its
+bind mounts.
+
+```ini
+OMB_DATA_DIR=/var/lib/omb-home/.openmausbot
+OMB_PORT=8799
+OMB_NODE_BIN=/opt/node24/bin/node
+OMB_BACKUP_DIR=/var/backups
+```
+
+If using another public fork, set `OMB_UPDATE_FORK_REPO` in this file and
+use the same repo in `status/runner`. Add the following drop-in with
+`sudo systemctl edit openmausbot.service`, then enable
+`openmausbot-systemd-update.path` with `sudo systemctl enable --now` and
+restart `openmausbot.service` once during an idle window.
+
+```ini
+[Service]
+Environment=OMB_SERVER_UPDATE_DIR=/var/lib/openmausbot-update
+```
+
+An administrator can then choose **Settings → Updates → Update server**.
+The host downloads the latest eligible published fork release, checks the
+GitHub digests and checksum file, and uses the app's workspace maintenance
+lock to stop taking new work before restarting. A busy server asks the
+administrator to retry. If the new release fails readiness, the host restores
+the snapshot and restarts the previous release. There is no update timer.
+The previous release and backup stay on disk for recovery.
+
+Use `sudo journalctl -u openmausbot-systemd-update.service` for logs.
+If a power loss interrupts the switch, inspect the journal and the root-owned
+`status/transaction` file. To retry recovery, run the installed updater with
+`--recover` and the same environment as its unit before reopening the server
+to traffic.
+
 ### The doctor: checking and repairing the data
 
 The doctor checks a server's data folder and repairs what can be repaired

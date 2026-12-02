@@ -12633,5 +12633,9 @@
   "updates.channels.none": "No releases found",
   "updates.channels.failed": "Check failed: {error}",
   "updates.channels.check": "Check channels",
-  "updates.channels.checking": "Checking channels…"
+  "updates.channels.checking": "Checking channels…",
+  "serverUpdate.systemdBusy": "The server is busy. Try again once the bots and automations have finished.",
+  "serverUpdate.systemdNoRoom": "The server needs more free space for a backup before it can update.",
+  "serverUpdate.systemdLog": "See the update log on the server: {command}",
+  "serverUpdate.systemdConfirm": "The server briefly disconnects while it installs the update. It checks that work has finished and makes a backup first. If the new version fails its health check, the server restores the previous version and its data."
 }

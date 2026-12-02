@@ -1,7 +1,7 @@
 // GET and POST /api/updates/server: the Update server button in Settings → Updates, for the server's admins.
 
 /**
- * `button`: this server can be updated from the app (a Docker Compose install with deploy/update-runner.sh on its host).
+ * `button`: this server can be updated from the app (a configured Docker Compose or systemd install).
  * `command`: it cannot, or the server follows every release (OMB_UPDATE_CHANNEL=newest), which update.sh does not take;
  *   `command` is what to run on the server instead.
  * `held`: the host's own policy holds updates (`"updates": "hold"` in /etc/mausbot/policy.json).
@@ -44,6 +44,7 @@ export interface ServerUpdateRun {
 
 export interface ServerUpdateStatus {
   mode: ServerUpdateMode;
+  runner?: "systemd";
   current: string;
   latest?: string;
   available: boolean;
@@ -56,7 +57,7 @@ export interface ServerUpdateStatus {
   setup?: string;
   /** `unreleased`: the server runs a build of main, which the button does not update; `command` moves it to stable. */
   why?: "unreleased";
-  /** Turns running now, which an update stops. */
+  /** Turns running now. */
   activeTurns: number;
   run?: ServerUpdateRun;
   /** A new request is refused until then (ms since the epoch). */

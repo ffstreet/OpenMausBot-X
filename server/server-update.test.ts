@@ -224,3 +224,19 @@ describe("who may press it", () => {
     expect(requiredScope("POST", "/api/updates/server")).toBe("admin");
   });
 });
+
+it("requests a systemd update without passing release data and reads the outcome after restart", async () => {
+  const box = host({ runnerFile: "layout=systemd\ndir=/opt/omb\nrepo=ffstreet/OpenMausBot-X\n" });
+  const check = async (): Promise<UpdateCheck> => ({ current: "0.1.190-x3", install: "unknown", latest: "0.1.190-x4", available: true });
+  const make = (version: string, install: "unknown" | "desktop" | "docker" = "unknown") => createServerUpdater({
+    dir: box.dir, dataDir: box.data, install, version, check, activeTurns: () => 0, followsStable: false, systemdEnabled: install === "unknown", now: () => NOW,
+  });
+  expect(await make("0.1.190-x3", "docker").status()).toMatchObject({ mode: "command" });
+  expect(await make("0.1.190-x3", "desktop").status()).toMatchObject({ mode: "none" });
+  expect(await make("0.1.190-x3").request(admin)).toMatchObject({
+    status: 202, body: { status: { runner: "systemd", mode: "button", run: { outcome: "requested" } } },
+  });
+  expect(readFileSync(box.request, "utf8")).toMatch(/^[0-9a-f-]{36}\n$/);
+  box.finish("run=4\nstate=done\nresult=updated\nat=1800000000\nversion=0.1.190-x4\n");
+  expect((await make("0.1.190-x4").status()).run).toMatchObject({ outcome: "updated", target: "0.1.190-x4", to: "0.1.190-x4" });
+});

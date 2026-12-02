@@ -12453,5 +12453,9 @@
   "room.execution.nextMessage": "變更從下一則新訊息起生效。",
   "room.execution.resetModel": "將模型重設為跟隨回覆的 Bot",
   "serverError.chat.stoppedTurnBotChanged": "停止的回合由另一位 Bot 執行。傳送新訊息即可由目前對話的 Bot 回覆。",
-  "templateImport.giteaToken": "Gitea 存取權杖（選填）"
+  "templateImport.giteaToken": "Gitea 存取權杖（選填）",
+  "serverUpdate.systemdBusy": "伺服器仍有任務在執行。請等機器人和自動化完成後再試。",
+  "serverUpdate.systemdNoRoom": "伺服器備份空間不足，請釋出空間後再更新。",
+  "serverUpdate.systemdLog": "在伺服器上查看更新記錄：{command}",
+  "serverUpdate.systemdConfirm": "更新期間伺服器會短暫中斷連線。伺服器會先確認任務已完成，並備份資料。如果新版未通過健康檢查，會還原舊版本和備份資料。"
 }

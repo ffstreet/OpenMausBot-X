@@ -53014,7 +53014,11 @@
       "settings.updates.downloadResume": "d640c7421da066618a39daf4266da5f61f66a9b1afcd626481b831a17064965d",
       "settings.updates.downloadPause": "858e4ba7a29fd38b630ed73a79e2738333b3fc6778fafa90252f5556c1262fdc",
       "native.update.switchDownload": "0c5b2fcf3746ea0256c237b83de26ae7363ff0760dad049887887d1b0063125b",
-      "settings.updates.downloadVersion": "4ed74a76680fe06128c1709f1500cd76109768f39b0b41ec53d0939de5a99a89"
+      "settings.updates.downloadVersion": "4ed74a76680fe06128c1709f1500cd76109768f39b0b41ec53d0939de5a99a89",
+      "serverUpdate.systemdBusy": "cef69a16ad19ccb4a0644117ebb992a5ba5e2ae771f69cb239229f377009e7d0",
+      "serverUpdate.systemdNoRoom": "2328176d222e3941a852bb60bfc1ae5886dab938b2cbc3b0e580eb8dd213f127",
+      "serverUpdate.systemdLog": "c082532223a97e7e05a6190fa10faf0e922d5bdaa345b1dccd495ddca537d5c8",
+      "serverUpdate.systemdConfirm": "85ad93c174485d3c5cdbeb852d5fcc55bc6651fb68f15a36d011a4e09cd7bee6"
     },
     "zh-tw": {
       "chat.emailDraft.title": "5417d0e2131276d438182dab33f3f1930850f2d439752ec9eaac3d3e7d18cf02",
@@ -65471,7 +65475,11 @@
       "room.execution.nextMessage": "97845bf71b90080c0e19ae1050c4cf9cf8209fd8852346c051475d36e8e7f81c",
       "room.execution.resetModel": "db1fc94355336c0c599e683399d27efa830fea293d2b00efb2de806c325d98df",
       "serverError.chat.stoppedTurnBotChanged": "8580126c5dfd860e33c3e214759951afbf0c2c250144f786075b903e5d1de64f",
-      "templateImport.giteaToken": "cf1629c8e83962e2f776b647e16bc85b5ab5aa1714d35e9259025537ff245103"
+      "templateImport.giteaToken": "cf1629c8e83962e2f776b647e16bc85b5ab5aa1714d35e9259025537ff245103",
+      "serverUpdate.systemdBusy": "cef69a16ad19ccb4a0644117ebb992a5ba5e2ae771f69cb239229f377009e7d0",
+      "serverUpdate.systemdNoRoom": "2328176d222e3941a852bb60bfc1ae5886dab938b2cbc3b0e580eb8dd213f127",
+      "serverUpdate.systemdLog": "c082532223a97e7e05a6190fa10faf0e922d5bdaa345b1dccd495ddca537d5c8",
+      "serverUpdate.systemdConfirm": "85ad93c174485d3c5cdbeb852d5fcc55bc6651fb68f15a36d011a4e09cd7bee6"
     },
     "uk": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",

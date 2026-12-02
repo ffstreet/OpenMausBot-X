@@ -125,8 +125,6 @@ export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number
 
 export type GroupTaskPatch = import("../shared/wire.ts").RoomExecutionPatch & Partial<Pick<GroupTaskRecord, "title" | "titleMode" | "pinned" | "nextCwd">> & { turnTimeoutMinutes?: number | null; archivedAt?: number | null; activity?: "waiting-on-you" | null; closed?: { at: number; by: NonNullable<GroupTaskRecord["closedBy"]> } | null };
 
-
-
 export type StoreChange =
   | { type: "sections" }
   | { type: "message"; threadId: string; message: Message }

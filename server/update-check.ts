@@ -203,6 +203,13 @@ function forkDesktopDownload(repo: string, tag: string, version: string, assets:
   }
 }
 
+function hasLinuxRelease(tag: string, assets: unknown): boolean {
+  if (!/^v\d{1,9}\.\d{1,9}\.\d{1,9}-x[1-9]\d{0,8}$/.test(tag) || !Array.isArray(assets)) return false;
+  const archive = `openmausbot-${tag.slice(1)}-linux-x64.tgz`;
+  return [archive, `${archive}.sha256`].every((name) => assets.some((asset: { name?: unknown; state?: unknown; digest?: unknown } | null) =>
+    asset?.name === name && asset.state === "uploaded" && typeof asset.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(asset.digest)));
+}
+
 /** One cached lookup an hour, shared by every caller. */
 export function createUpdateChecker(options: {
   current: string;
@@ -212,6 +219,7 @@ export function createUpdateChecker(options: {
   sources?: readonly UpdateSourceId[];
   forkRepo?: string;
   includeForkPrerelease?: boolean;
+  forkLinuxOnly?: boolean;
   fetch?: typeof fetch;
   now?: () => number;
 }) {
@@ -297,6 +305,7 @@ export function createUpdateChecker(options: {
       if (typeof release.tag_name !== "string") continue;
       const version = release.tag_name.replace(/^v/, "").trim();
       if (!parseVersion(version)) continue;
+      if (options.forkLinuxOnly && (release.draft !== false || release.prerelease !== false || !hasLinuxRelease(release.tag_name, release.assets))) continue;
       const desktopDownloadUrl = options.install === "desktop"
         ? forkDesktopDownload(forkRepo, release.tag_name, version, release.assets) : undefined;
       const candidate: Found = {

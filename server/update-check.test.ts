@@ -414,3 +414,29 @@ it("links to the uploaded installer for this desktop architecture", async () => 
     Object.defineProperty(process, "arch", { value: arch });
   }
 });
+
+it("offers only a complete stable Linux fork release to the systemd runner", async () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+  const release = (version: string, patch: Record<string, unknown> = {}) => {
+    const archive = `openmausbot-${version}-linux-x64.tgz`;
+    return {
+      tag_name: `v${version}`, draft: false, prerelease: false,
+      assets: [archive, `${archive}.sha256`].map((name) => ({ name, state: "uploaded", digest })),
+      ...patch,
+    };
+  };
+  const payload = [
+    release("0.1.191-x5", { prerelease: true }),
+    release("0.1.191-x4", { draft: true }),
+    release("0.1.191-x3", { assets: [{ name: "openmausbot-0.1.191-x3-linux-x64.tgz", state: "uploaded", digest }] }),
+    release("0.1.191-x2", { assets: [{ name: "mac.zip", state: "uploaded", digest }] }),
+    release("0.1.191"),
+    release("0.1.190-x9"),
+    release("0.1.190-x10"),
+  ];
+  const check = createUpdateChecker({
+    current: "0.1.190-x3", install: "unknown", sources: ["fork"], forkLinuxOnly: true,
+    fetch: async () => Response.json(payload),
+  });
+  expect(await check()).toMatchObject({ latest: "0.1.190-x10", available: true, source: "fork" });
+});

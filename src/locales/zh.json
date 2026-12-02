@@ -12407,5 +12407,9 @@
   "updates.channels.none": "暂无发布版本",
   "updates.channels.failed": "检测失败：{error}",
   "updates.channels.check": "检测通道",
-  "updates.channels.checking": "正在检测通道…"
+  "updates.channels.checking": "正在检测通道…",
+  "serverUpdate.systemdBusy": "服务器仍有任务在运行。请等机器人和自动化完成后重试。",
+  "serverUpdate.systemdNoRoom": "服务器备份空间不足，腾出空间后才能更新。",
+  "serverUpdate.systemdLog": "在服务器上查看更新日志：{command}",
+  "serverUpdate.systemdConfirm": "更新期间服务器会短暂断开。服务器会先确认任务已完成，并备份数据。如果新版未通过健康检查，会恢复旧版本和备份数据。"
 }
