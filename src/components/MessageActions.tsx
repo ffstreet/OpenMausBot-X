@@ -34,6 +34,19 @@ export const MESSAGE_ROW = "data-message-row";
 const INTERACTIVE = "a, button, input, textarea, select, summary, label, [role=button], [contenteditable=true]";
 const OWN_MENU_MEDIA = "img, video, audio";
 const LONG_PRESS_MS = 450;
+const MENU_VIEW_MARGIN = 8;
+
+/** Pixel floor a downward menu must stay above: the closest composer dock, else the window. */
+export function menuViewFloor(from: Element | null, viewportHeight?: number): number {
+  const view = viewportHeight ?? (typeof window !== "undefined" ? window.innerHeight : 0);
+  const box = from?.closest("[data-glass-frame]")?.querySelector(".chat-column-dock")?.getBoundingClientRect();
+  const floor = box && box.height > 0 ? Math.min(box.top, view) : view;
+  return floor - MENU_VIEW_MARGIN;
+}
+
+export function menuOpensAbove(downFrom: number, upFrom: number, height: number, floor: number, ceiling = MENU_VIEW_MARGIN): boolean {
+  return downFrom + height > floor && upFrom - height > ceiling;
+}
 
 function focusVisible(target: EventTarget | null): boolean {
   try {

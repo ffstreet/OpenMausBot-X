@@ -75,7 +75,7 @@ function saveRoomTurnEnd(save: () => void): void {
 }
 
 export function applyGroupTaskPatch(task: GroupTask, patch: GroupTaskPatch): void {
-  if (patch.title !== undefined) task.title = patch.title.trim().slice(0, 80) || UNTITLED_TASK;
+  if (patch.title !== undefined) Object.assign(task, { title: patch.title.trim().slice(0, 80) || UNTITLED_TASK, titleMode: patch.titleMode ?? "manual" });
   if (patch.nextCwd !== undefined) task.nextCwd = patch.nextCwd;
   if (task.conversationMove) {
     if (patch.followRoomRules !== undefined) task.conversationMove.followRoomRules = patch.followRoomRules;
