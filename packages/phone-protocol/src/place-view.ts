@@ -175,7 +175,7 @@ export const PLACE_EN = {
   "place.view.remote.short": "Remote desktop",
   "place.view.remote.line": "{bot} can see and operate the configured remote desktop.",
   "place.view.remoteUnavailable.short": "Remote desktop unavailable",
-  "place.view.remoteUnavailable.line": "The remote desktop needs a connection and a model with desktop tools enabled.",
+  "place.view.remoteUnavailable.line": "The remote desktop needs a connection and a model that can use a desktop.",
   "place.view.localUnavailable.short": "Can't use it yet",
   "place.view.localUnavailable.line": "{reason}",
   "place.view.vm.short": "Can't see your files",
