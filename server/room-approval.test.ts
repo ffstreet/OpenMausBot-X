@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { roomApprovalMode } from "./room-approval.ts";
+import { isRoomApprovalMode, roomApprovalMode } from "./room-approval.ts";
 
 describe("a room's own approval level", () => {
   it("runs every bot in the topic at the level the room carries", () => {
@@ -19,5 +19,13 @@ describe("a room's own approval level", () => {
   it("asks when the bot's engine cannot run the level the room carries", () => {
     expect(roomApprovalMode({ approvalMode: "edits" }, "t1", "full", (level) => level !== "edits")).toBe("ask");
     expect(roomApprovalMode({ approvalMode: "edits" }, "t1", "full", () => true)).toBe("edits");
+  });
+  it("takes only the levels a room may carry", () => {
+    expect(isRoomApprovalMode("ask")).toBe(true);
+    expect(isRoomApprovalMode("auto")).toBe(true);
+    expect(isRoomApprovalMode("full")).toBe(true);
+    expect(isRoomApprovalMode("edits")).toBe(false);
+    expect(isRoomApprovalMode("custom")).toBe(false);
+    expect(isRoomApprovalMode(null)).toBe(false);
   });
 });
