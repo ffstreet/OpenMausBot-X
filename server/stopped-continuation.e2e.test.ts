@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -77,8 +77,25 @@ it.skipIf(process.platform === "win32")("continues one stopped private or room t
       expect(readFileSync(completeFile, "utf8")).toBe("once\n");
       expect(cwdOfEngine()).toBe(previous);
 
-      await api("POST", `${base}/interrupt`, { threadId });
-      expect(await wait(kind, ownerId, threadId)).toMatchObject({ status: "settled" });
+      const registry = join(fixture.info.dataDir, "groups.json");
+      const blockRoomSave = kind === "channel";
+      if (blockRoomSave) {
+        renameSync(registry, `${registry}.saved`);
+        mkdirSync(registry);
+      }
+      try {
+        await api("POST", `${base}/interrupt`, { threadId });
+        expect(await wait(kind, ownerId, threadId)).toMatchObject({ status: "settled" });
+        if (blockRoomSave) {
+          const { bots } = await api<{ bots: WireBot[] }>("GET", "/api/bots?messages=0");
+          expect(bots.find((bot) => bot.id === originalBot.id)?.busy).toBe(false);
+        }
+      } finally {
+        if (blockRoomSave) {
+          rmdirSync(registry);
+          renameSync(`${registry}.saved`, registry);
+        }
+      }
       const before = await history();
       const stopped = before.find((line) => line.canContinue);
       expect(stopped, kind).toBeTruthy();
