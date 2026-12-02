@@ -36,6 +36,8 @@ describe("remote VPS preview", () => {
       .toBe("data:image/png;base64,aGVsbG8=");
     expect(remoteScreenshotSource({ png: "aGVsbG8=", format: "jpeg" }))
       .toBe("data:image/jpeg;base64,aGVsbG8=");
+    expect(remoteScreenshotSource({ png: "aGVsbG8=", format: "webp" }))
+      .toBe("data:image/webp;base64,aGVsbG8=");
   });
 
   it("rejects malformed formats and payloads", () => {

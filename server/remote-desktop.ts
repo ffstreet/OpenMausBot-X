@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { constants, lstatSync, mkdtempSync, rmSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdtempSync, rmSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { checkServerIdentity } from "node:tls";
 import { isAbsolute, join } from "node:path";
-import { crc32, deflateSync } from "node:zlib";
+import { promisify } from "node:util";
+import { crc32, deflate } from "node:zlib";
 import { buttons, connect, encodings, Framebuffer, keysymFromChar, keysyms, security, type RfbClient } from "rfb2";
 import type { CloudComputerResult } from "./cloud-computer-tools.ts";
 import { controlRefusal, type ControlState } from "./control-client.ts";
@@ -55,12 +56,212 @@ function chunk(type: string, data: Buffer) {
   return Buffer.concat([header, payload, checksum]);
 }
 
-function encodePng(frame: Framebuffer) {
-  const { width, height } = frame;
+const maxScreenshotBytes = 8_000_000;
+const maxScreenshotDimension = 1600;
+const webpMinPixels = 262_144;
+const webpDefaultQuality = 80;
+const webpFallbackQuality = 55;
+const cwebpCandidates = ["cwebp", "/opt/homebrew/bin/cwebp", "/usr/local/bin/cwebp", "/usr/bin/cwebp"];
+const compressPngRows = promisify(deflate);
+
+export function scaledScreenshotSize(width: number, height: number, maxDimension = maxScreenshotDimension) {
+  const longest = Math.max(width, height);
+  if (longest <= maxDimension) return { width, height };
+  const scale = maxDimension / longest;
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+function mapScaledCoordinate(value: number, scaled: number, native: number) {
+  if (scaled === native) return value;
+  return Math.min(native - 1, Math.floor(((value + 0.5) * native) / scaled));
+}
+
+function resizeRgba(pixels: Buffer, srcWidth: number, srcHeight: number, dstWidth: number, dstHeight: number) {
+  if (srcWidth === dstWidth && srcHeight === dstHeight) return pixels;
+  const out = Buffer.allocUnsafe(dstWidth * dstHeight * 4);
+  const xRatio = srcWidth / dstWidth;
+  const yRatio = srcHeight / dstHeight;
+  const x0Table = new Int32Array(dstWidth);
+  const x1Table = new Int32Array(dstWidth);
+  for (let x = 0; x < dstWidth; x++) {
+    const start = Math.floor(x * xRatio);
+    x0Table[x] = start;
+    x1Table[x] = Math.min(srcWidth, Math.max(start + 1, Math.ceil((x + 1) * xRatio)));
+  }
+  for (let y = 0; y < dstHeight; y++) {
+    const y0 = Math.floor(y * yRatio);
+    const y1 = Math.min(srcHeight, Math.max(y0 + 1, Math.ceil((y + 1) * yRatio)));
+    const dstRow = y * dstWidth * 4;
+    for (let x = 0; x < dstWidth; x++) {
+      const x0 = x0Table[x]!;
+      const x1 = x1Table[x]!;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      let count = 0;
+      for (let sy = y0; sy < y1; sy++) {
+        let srcOffset = (sy * srcWidth + x0) * 4;
+        for (let sx = x0; sx < x1; sx++) {
+          r += pixels[srcOffset]!;
+          g += pixels[srcOffset + 1]!;
+          b += pixels[srcOffset + 2]!;
+          a += pixels[srcOffset + 3]!;
+          srcOffset += 4;
+          count++;
+        }
+      }
+      const dstOffset = dstRow + x * 4;
+      out[dstOffset] = Math.round(r / count);
+      out[dstOffset + 1] = Math.round(g / count);
+      out[dstOffset + 2] = Math.round(b / count);
+      out[dstOffset + 3] = Math.round(a / count);
+    }
+  }
+  return out;
+}
+
+function rgbaToPpm(pixels: Buffer, width: number, height: number) {
+  const header = Buffer.from(`P6\n${width} ${height}\n255\n`, "ascii");
+  const out = Buffer.allocUnsafe(header.length + width * height * 3);
+  header.copy(out, 0);
+  let src = 0;
+  let dst = header.length;
+  const total = width * height * 4;
+  while (src < total) {
+    out[dst++] = pixels[src]!;
+    out[dst++] = pixels[src + 1]!;
+    out[dst++] = pixels[src + 2]!;
+    src += 4;
+  }
+  return out;
+}
+
+let cachedCwebp: { pathEnv: string | undefined; command: string | null } | undefined;
+
+function isExecutable(file: string) {
+  try {
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findCwebp() {
+  if (process.env.OMB_VNC_DISABLE_WEBP === "1") return null;
+  const pathEnv = process.env.PATH;
+  if (cachedCwebp && cachedCwebp.pathEnv === pathEnv) return cachedCwebp.command;
+  const sep = process.platform === "win32" ? ";" : ":";
+  for (const candidate of cwebpCandidates) {
+    if (candidate.startsWith("/")) {
+      if (isExecutable(candidate)) {
+        cachedCwebp = { pathEnv, command: candidate };
+        return candidate;
+      }
+      continue;
+    }
+    for (const dir of (pathEnv ?? "").split(sep)) {
+      if (!dir) continue;
+      const full = join(dir, process.platform === "win32" ? `${candidate}.exe` : candidate);
+      if (isExecutable(full)) {
+        cachedCwebp = { pathEnv, command: full };
+        return full;
+      }
+    }
+  }
+  cachedCwebp = { pathEnv, command: null };
+  return null;
+}
+
+async function encodeWebp(ppm: Buffer, quality: number, signal: AbortSignal): Promise<Buffer | null> {
+  const command = findCwebp();
+  if (!command) return null;
+  return await new Promise<Buffer | null>((resolve) => {
+    const child = spawn(command, ["-quiet", "-q", String(quality), "-m", "2", "-o", "-", "--", "-"], {
+      stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
+    });
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let done = false;
+    const finish = (result: Buffer | null) => {
+      if (done) return;
+      done = true;
+      signal.removeEventListener("abort", onAbort);
+      resolve(result);
+    };
+    const onAbort = () => {
+      child.kill();
+      finish(null);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    child.stdout.on("data", (part: Buffer) => {
+      total += part.length;
+      if (total > maxScreenshotBytes) {
+        child.kill();
+        finish(null);
+        return;
+      }
+      chunks.push(part);
+    });
+    child.stdin.on("error", () => {});
+    child.on("error", () => finish(null));
+    child.on("close", (code) => {
+      if (code !== 0) return finish(null);
+      const out = Buffer.concat(chunks, total);
+      const valid = out.length >= 12 && out.toString("ascii", 0, 4) === "RIFF" && out.toString("ascii", 8, 12) === "WEBP";
+      finish(valid ? out : null);
+    });
+    child.stdin.end(ppm);
+  });
+}
+
+function filterPngRows(rows: Buffer, pixels: Buffer, rowBytes: number, height: number) {
+  const sub = Buffer.alloc(rowBytes);
+  const up = Buffer.alloc(rowBytes);
+  for (let y = 0; y < height; y++) {
+    const row = y * rowBytes;
+    const offset = y * (rowBytes + 1);
+    let subCost = 0;
+    let upCost = 0;
+    for (let x = 0; x < rowBytes; x++) {
+      const current = pixels[row + x]!;
+      const left = x >= 4 ? pixels[row + x - 4]! : 0;
+      const above = y > 0 ? pixels[row + x - rowBytes]! : 0;
+      const subByte = (current - left) & 0xff;
+      const upByte = (current - above) & 0xff;
+      sub[x] = subByte;
+      up[x] = upByte;
+      subCost += Math.min(subByte, 256 - subByte);
+      upCost += Math.min(upByte, 256 - upByte);
+    }
+    const useSub = subCost <= upCost;
+    rows[offset] = useSub ? 1 : 2;
+    (useSub ? sub : up).copy(rows, offset + 1);
+  }
+}
+
+async function encodePng(pixels: Buffer, width: number, height: number) {
   const rowBytes = 4 * width;
-  const pixels = frame.toRgba();
   const rows = Buffer.alloc((rowBytes + 1) * height);
   for (let y = 0; y < height; y++) pixels.copy(rows, y * (rowBytes + 1) + 1, y * rowBytes, (y + 1) * rowBytes);
+  // A PNG with just IHDR, IDAT and IEND adds 57 bytes to the compressed scanlines.
+  const pngOverhead = 57;
+  let compressed = await compressPngRows(rows, { level: 1 });
+  if (compressed.length + pngOverhead > maxScreenshotBytes) {
+    filterPngRows(rows, pixels, rowBytes, height);
+    compressed = await compressPngRows(rows, { level: 6 });
+  }
+  if (compressed.length + pngOverhead > maxScreenshotBytes) {
+    throw new Error("The remote screenshot is too large. Reduce the remote display resolution.");
+  }
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
@@ -69,9 +270,24 @@ function encodePng(frame: Framebuffer) {
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk("IHDR", header),
-    chunk("IDAT", deflateSync(rows, { level: 1 })),
+    chunk("IDAT", compressed),
     chunk("IEND", Buffer.alloc(0)),
   ]);
+}
+
+async function encodeScreenshot(frame: Framebuffer, signal: AbortSignal): Promise<{ data: Buffer; format: "png" | "webp"; width: number; height: number }> {
+  const { width, height } = scaledScreenshotSize(frame.width, frame.height);
+  const pixels = resizeRgba(frame.toRgba(), frame.width, frame.height, width, height);
+  if (width * height >= webpMinPixels) {
+    const ppm = rgbaToPpm(pixels, width, height);
+    const webp = await encodeWebp(ppm, webpDefaultQuality, signal)
+      ?? await encodeWebp(ppm, webpFallbackQuality, signal);
+    if (webp && webp.length <= maxScreenshotBytes) {
+      return { data: webp, format: "webp", width, height };
+    }
+  }
+  const png = await encodePng(pixels, width, height);
+  return { data: png, format: "png", width, height };
 }
 
 const dimensionsAllowed = (width: number, height: number) => width > 0 && height > 0 && width * height <= 8_400_000;
@@ -79,6 +295,7 @@ const handshakeTimeoutMs = 20_000;
 const tunneledHandshakeTimeoutMs = 35_000;
 const actionTimeoutMs = 8_000;
 const tunneledActionTimeoutMs = 20_000;
+const tunneledScreenshotTimeoutMs = 40_000;
 
 const sshTunnelStartupMs = 12_000;
 
@@ -140,7 +357,8 @@ export class RemoteDesktop {
   get #tunnel() { return "kind" in this.#target && this.#target.kind === "vnc-ssh" ? this.#target : undefined; }
   get #handshakeTimeoutMs() { return this.#tunnel ? tunneledHandshakeTimeoutMs : handshakeTimeoutMs; }
   get #actionTimeoutMs() { return this.#tunnel ? tunneledActionTimeoutMs : actionTimeoutMs; }
-  get previewTimeoutMs() { return (this.#tunnel ? sshTunnelStartupMs : 0) + this.#handshakeTimeoutMs + this.#actionTimeoutMs; }
+  get #screenshotTimeoutMs() { return this.#tunnel ? tunneledScreenshotTimeoutMs : actionTimeoutMs; }
+  get previewTimeoutMs() { return (this.#tunnel ? sshTunnelStartupMs : 0) + this.#handshakeTimeoutMs + this.#screenshotTimeoutMs; }
 
   stop() {
     this.#life.abort();
@@ -223,10 +441,12 @@ export class RemoteDesktop {
       client.requestUpdate(false);
       await updated;
       if (!client.connected) throw new Error("The remote desktop disconnected before the screenshot.");
-      const png = encodePng(frame);
-      if (png.length > 8_000_000) throw new Error("The remote screenshot is too large. Reduce the remote display resolution.");
-      return { png: png.toString("base64"), format: "png", width: frame.width, height: frame.height };
-    });
+      const image = await encodeScreenshot(frame, AbortSignal.any([this.#life.signal, signal]));
+      signal.throwIfAborted();
+      this.#life.signal.throwIfAborted();
+      active();
+      return { png: image.data.toString("base64"), format: image.format, width: image.width, height: image.height };
+    }, this.#screenshotTimeoutMs);
   }
 }
 
@@ -236,7 +456,7 @@ const tool = (name: string, description: string, properties: Record<string, unkn
 const xy = { x: coordinate, y: coordinate };
 const directions = { up: buttons.wheelUp, down: buttons.wheelDown, left: buttons.wheelLeft, right: buttons.wheelRight };
 export const REMOTE_DESKTOP_TOOLS = [
-  tool("screenshot", "See the remote desktop at native pixel resolution."),
+  tool("screenshot", "See the remote desktop screenshot."),
   tool("get_screen_size", "Read the remote desktop's width and height."),
   tool("click", "Click the remote desktop.", { ...xy, button: { enum: ["left", "middle", "right"] } }, ["x", "y"]),
   tool("move", "Move the pointer on the remote desktop.", xy, ["x", "y"]),
@@ -265,9 +485,13 @@ function runInput(client: RfbClient, name: string, args: Record<string, unknown>
     for (const key of keys) client.keyEvent(key, true);
     for (const key of keys.reverse()) client.keyEvent(key, false);
   } else {
+    const scaled = scaledScreenshotSize(client.width, client.height);
     const point = (x: unknown, y: unknown): [number, number] => {
-      if (typeof x !== "number" || typeof y !== "number" || x >= client.width || y >= client.height) throw new Error("The point is outside the remote desktop. Take a fresh screenshot.");
-      return [x, y];
+      if (typeof x !== "number" || typeof y !== "number" || x >= scaled.width || y >= scaled.height) throw new Error("The point is outside the remote desktop. Take a fresh screenshot.");
+      return [
+        mapScaledCoordinate(x, scaled.width, client.width),
+        mapScaledCoordinate(y, scaled.height, client.height),
+      ];
     };
     const from = point(args.x, args.y);
     if (name === "move") client.pointerEvent(...from);
@@ -305,10 +529,15 @@ export async function remoteDesktopRpc(request: { method?: unknown; params?: { n
     if (name === "screenshot") {
       const screen = await deps.desktop.frame(deps.signal, deps.active);
       return { content: [{ type: "text", text: `${screen.width} × ${screen.height}. Coordinates start at the top left.` },
-        { type: "image", mimeType: "image/png", data: screen.png }] };
+        { type: "image", mimeType: screen.format === "webp" ? "image/webp" : "image/png", data: screen.png }] };
     }
-    return await deps.desktop.act(deps.signal, deps.active, (client) => name === "get_screen_size"
-      ? text(`${client.width} × ${client.height} pixels`) : runInput(client, name, input as Record<string, unknown>));
+    return await deps.desktop.act(deps.signal, deps.active, (client) => {
+      if (name === "get_screen_size") {
+        const scaled = scaledScreenshotSize(client.width, client.height);
+        return text(`${scaled.width} × ${scaled.height} pixels`);
+      }
+      return runInput(client, name, input as Record<string, unknown>);
+    });
   } catch (error) {
     return text(error instanceof Error ? error.message : "The remote desktop call failed.", true);
   }
