@@ -78,6 +78,8 @@ const ALLOWED: Array<{ file: string; match?: string; why: string }> = [
   { file: "server/cloud-home-start.ts", match: 'spawnSync("/usr/bin/flock"', why: "Linux cloud home" },
   { file: "server/cloud-home-start.ts", match: "spawnSync(command, args", why: "Linux cloud home" },
   { file: "server/cloud-home-start.ts", match: "spawn(command, args, { env: clockPipe", why: "Linux cloud home" },
+  { file: "electron/fork-downloads.mjs", match: 'exec("/usr/bin/xattr"', why: "macOS quarantine attribute, POSIX-only" },
+  { file: "electron/macos-desktop.mjs", match: 'spawn(binary, ["serve"]', why: "macOS desktop helper, POSIX-only" },
   { file: "server/cloud-home-start.ts", match: "spawn(edgeBin", why: "Linux cloud home" },
   { file: "server/cloud-home-start.ts", match: "spawn(tunnel.command", why: "Linux cloud home" },
   { file: "server/fleet-cli.ts", match: 'execFileSync("/usr/bin/getent"', why: "Linux root fleet agent (getuid/getent)" },
