@@ -1,6 +1,14 @@
 // A room may carry an approval level of its own: every bot that answers in that topic runs at it. A conversation
 // moved into the room asks, because it brought its own history along, unless the room carries a level.
-import type { ApprovalMode } from "../shared/approval-mode.ts";
+import { isApprovalMode, type ApprovalMode } from "../shared/approval-mode.ts";
+
+/** The levels a room may carry: the three every engine can run. */
+export const ROOM_APPROVAL_MODES: ReadonlyArray<ApprovalMode> = ["ask", "auto", "full"];
+
+/** Whether a value names a level a room may carry. */
+export function isRoomApprovalMode(value: unknown): value is ApprovalMode {
+  return isApprovalMode(value) && ROOM_APPROVAL_MODES.includes(value);
+}
 
 export interface RoomApprovalState {
   /** The level the room carries, when a person set one for the topic. Null when it carries none. */
