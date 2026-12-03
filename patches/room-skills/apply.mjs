@@ -104,8 +104,7 @@ edit("ch-call1", "server/routes/channels.ts",
   'if (roomFolderFieldsTouched(body)) requireFolderAdmin(roomAdmin);\n      const group = Object.keys(shared).length ? updateChannel(m[1], shared) : renamed;');
 edit("ch-call2a", "server/routes/channels.ts",
   'const group = updateChannel(m[1], body);',
-  'const group = if (roomFolderFieldsTouched(body)) requireFolderAdmin(roomAdmin);
-      updateChannel(m[1], body);\n      const harness = body.cwd !== undefined && group.cwd\n        ? { files: roomHarnessFiles(group.cwd), state: roomTrustState(group.cwd, group.projectTrust).state }\n        : undefined;');
+  'if (roomFolderFieldsTouched(body)) requireFolderAdmin(roomAdmin);\n      const group = updateChannel(m[1], body);\n      const harness = body.cwd !== undefined && group.cwd\n        ? { files: roomHarnessFiles(group.cwd), state: roomTrustState(group.cwd, group.projectTrust).state }\n        : undefined;');
 edit("ch-call2b", "server/routes/channels.ts",
   'return json(res, 200, { group: own(publicGroupState(group)) } satisfies RoomUpdateResponse);',
   'return json(res, 200, { group: own(publicGroupState(group)), ...(harness ? { harness } : {}) });');
