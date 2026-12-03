@@ -1,0 +1,30 @@
+# Temporary control run (delete after use): do the tests that fail on the PR
+# also fail on main-x without it? Runs the failing files against main-x itself.
+name: control-room-skills
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: control-room-skills
+  cancel-in-progress: true
+
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: failing files, against main-x
+        run: pnpm exec vitest run src/lib/i18n.test.ts src/components/ChatView.rows.test.ts src/components/ChatView.automation.test.ts src/components/GroupView.message-actions.test.ts src/components/Composer.simple.test.ts server/windows-hide.test.ts server/thread-capacity-api.test.ts server/devs-reports.e2e.test.ts
