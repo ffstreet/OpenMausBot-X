@@ -23,4 +23,14 @@ describe("whether this app runs a fix's release", () => {
     expect(versionAtLeast("0.1.135", "next")).toBe(false);
     expect(versionAtLeast("", "")).toBe(false);
   });
+
+  it("reads an OpenMausBot-X fork build as the release it is built from: 0.1.192-x1 runs every fix of 0.1.192", () => {
+    expect(versionAtLeast("0.1.192-x1", "0.1.192")).toBe(true);
+    expect(versionAtLeast("0.1.192-x1", "0.1.192-x1")).toBe(true);
+    expect(versionAtLeast("0.1.192-x1", "0.1.191")).toBe(true);
+    expect(versionAtLeast("0.1.192-x2", "0.1.192-x1")).toBe(true);
+    expect(versionAtLeast("0.1.192-x1", "0.1.193")).toBe(false);
+    expect(versionAtLeast("0.1.192-x1", "0.1.192-beta.1")).toBe(false);
+    expect(versionAtLeast("0.1.192-beta.1", "0.1.192-x1")).toBe(false);
+  });
 });

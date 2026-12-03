@@ -101,6 +101,9 @@ describe("asking what became of the reports this app sent", () => {
     expect(await ask(answer(429, { error: "Too many questions.", retryAfter: 60 }))).toBeNull();
     expect(await ask(answer(200, { reports: [{ id: "x", status: "done", fixedIn: null }], notify: true }))).toBeNull();
     expect(await ask(answer(200, { reports: [{ id: "x", status: "fixed", fixedIn: "soon" }], notify: true }))).toBeNull();
+    // OpenMausBot-X: a fork build of a release ("0.1.192-x1") is a release too, so the team may name it as the fix's.
+    expect(await ask(answer(200, { reports: [{ id: QUESTION.ids[0], status: "fixed", fixedIn: "0.1.192-x1" }], notify: true })))
+      .toEqual({ reports: [{ id: QUESTION.ids[0], status: "fixed", fixedIn: "0.1.192-x1" }], notify: true });
     expect(await ask(answer(200, { reports: [] }))).toBeNull();
     expect(await ask(new TypeError("fetch failed"))).toBeNull();
     // Only what it was asked: at most 50 reports at once.

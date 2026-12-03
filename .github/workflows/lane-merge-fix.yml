@@ -1,0 +1,73 @@
+# Temporary lane on feature/topic-approval-x. The agents catalog goldens and shared/app-frame/app-host.html can only be
+# produced by the merged code, so this regenerates them, commits the result, removes itself, and probes the suite.
+name: lane-merge-fix
+on:
+  push:
+    branches: [feature/topic-approval-x]
+permissions:
+  contents: write
+concurrency:
+  group: lane-merge-fix
+  cancel-in-progress: true
+jobs:
+  regen:
+    if: ${{ !startsWith(github.event.head_commit.message, 'chore(lane):') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node --input-type=commonjs -e "require('electron')"
+      - name: Regenerate the agents catalog goldens and the app host page
+        run: |
+          UPDATE_AGENTS_CATALOG_GOLDENS=1 pnpm exec vitest run server/drivers/agents-catalog-wire.test.ts server/drivers/agents-bridge-wire.test.ts
+          node --experimental-strip-types scripts/build-app-host.ts
+      - name: What the regenerated goldens changed
+        run: |
+          git status --short
+          git diff --stat
+          git diff -U0 -- server/drivers/agents-catalog-goldens/full.tools-list.json server/drivers/agents-catalog-goldens/bridged.tools-list.json | grep -E '^[+-]' | cut -c1-700 | head -40
+      - name: Commit the regenerated files and remove this lane
+        run: |
+          git config user.name "DehengXu"
+          git config user.email "193302+dehengxu@users.noreply.github.com"
+          git rm -q .github/workflows/lane-merge-fix.yml
+          git add -A
+          if git diff --cached --quiet; then echo "nothing regenerated"; else
+            git commit -q -m "chore(lane): regenerate the agents catalog goldens and app-host.html for the merged tree"
+            git push
+          fi
+      - name: Guards, locale catalogs, lint
+        continue-on-error: true
+        run: |
+          pnpm exec vitest run scripts/testing/file-size-ratchet.test.ts scripts/testing/index-route-ratchet.test.ts scripts/testing/store-read-ratchet.test.ts scripts/testing/tighten-ratchets.test.ts src/locales/ scripts/ci-workflow.test.ts 2>&1 | tee /tmp/guards.log | tail -n 30
+          pnpm i18n:check 2>&1 | tail -n 6
+          pnpm lint 2>&1 | tail -n 12
+      - name: Typecheck
+        continue-on-error: true
+        run: |
+          pnpm typecheck 2>&1 | tee /tmp/typecheck.log | tail -n 40
+          exit ${PIPESTATUS[0]}
+      - name: Renderer tests that render the composer or a message menu
+        continue-on-error: true
+        run: |
+          pnpm exec vitest run src/components/Composer.slash.test.ts src/components/Composer.dictation.test.ts src/components/send-key.test.ts src/components/Composer.simple.test.ts src/components/ChatView.conversational.test.ts src/components/ChatView.switch.test.ts src/components/ChatView.rows.test.ts src/components/ChatView.automation.test.ts src/components/GroupView.message-actions.test.ts src/components/room-panel/ 2>&1 | tee /tmp/renderer.log | grep -E 'FAIL|Test Files|Tests  |Error' | head -n 90
+          exit ${PIPESTATUS[0]}
+      - name: Server tests the room approval change touches
+        continue-on-error: true
+        run: |
+          pnpm exec vitest run server/room-approval.test.ts server/host/engine-session-sweep.test.ts server/devs-report-send.test.ts shared/devs-report-status.test.ts server/thread-capacity-api.test.ts server/windows-hide.test.ts server/remote-cua.test.ts server/drivers/agents-catalog-wire.test.ts server/drivers/agents-bridge-wire.test.ts server/drivers/agents-proxy.test.ts 2>&1 | tee /tmp/server.log | grep -E 'FAIL|Test Files|Tests  |Error' | head -n 70
+          exit ${PIPESTATUS[0]}
+      - name: server/index.test.ts
+        continue-on-error: true
+        run: |
+          pnpm exec vitest run server/index.test.ts 2>&1 | tee /tmp/index.log | grep -E 'FAIL|Test Files|Tests  |AssertionError|Error:' | head -n 140
+          exit ${PIPESTATUS[0]}
+      - name: Summary
+        if: always()
+        run: for f in /tmp/guards.log /tmp/typecheck.log /tmp/renderer.log /tmp/server.log /tmp/index.log; do echo "== $f"; grep -E 'Test Files|Tests  |error TS' "$f" | tail -n 6; done

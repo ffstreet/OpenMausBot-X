@@ -31,3 +31,18 @@ export function roomApprovalMode(
   if (room?.tasks?.some((task) => task.threadId === threadId && task.conversationMove)) return "ask";
   return own;
 }
+
+/** What a room PATCH may do to that level: null clears it. A direct-message chat keeps none, and only ask, auto or
+ * full may be set. Throws with the status the route answers. */
+export function roomApprovalPatch(
+  body: { approvalMode?: unknown },
+  patch: { approvalMode?: unknown },
+  existing: { dm?: unknown },
+): void {
+  if (body.approvalMode === undefined) return;
+  if (existing.dm) throw Object.assign(new Error("a direct-message chat keeps no level of its own"), { status: 400 });
+  if (body.approvalMode === null) patch.approvalMode = undefined;
+  else if (!isRoomApprovalMode(body.approvalMode))
+    throw Object.assign(new Error("a room's approval level must be ask, auto or full"), { status: 400 });
+  else patch.approvalMode = body.approvalMode;
+}

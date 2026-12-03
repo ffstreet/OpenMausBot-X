@@ -108,6 +108,14 @@ beforeEach(() => {
   setSendKey("enter");
   setFollowUpDefault("steer");
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200, headers: { "content-type": "application/json" } })));
+  // OpenMausBot-X closes a message menu once its trigger has left the chat scroller, and happy-dom lays nothing out: every
+  // box would sit at the origin, 0x0, and read as scrolled away. The scroller stands in for the whole chat here.
+  const bounds = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("glass-scroller")
+      ? { top: -10_000, bottom: 10_000, left: 0, right: 800, width: 800, height: 20_000, x: 0, y: -10_000, toJSON: () => ({}) } as DOMRect
+      : bounds.call(this);
+  });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -116,6 +124,7 @@ afterEach(() => {
   flushSync(() => root.unmount());
   host.remove();
   document.body.innerHTML = "";
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -144,8 +153,12 @@ describe.each(SEND_KEYS)("in %s mode", (mode) => {
 
   it("editing a sent message submits on the same key", () => {
     render(createElement(ChatView, { bot: { ...bot, messages: [{ id: "ask", role: "user", kind: "text", at: 1, text: "Try the new model" }] } }));
-    flushSync(() => host.querySelector<HTMLButtonElement>('[data-mid="ask"] button[aria-haspopup="menu"]')!.click());
-    const edit = [...host.querySelectorAll<HTMLButtonElement>('[data-mid="ask"] [role=menuitem]')].find((item) => (item.textContent ?? "").startsWith("Edit"))!;
+    const trigger = host.querySelector<HTMLButtonElement>('[data-mid="ask"] button[aria-haspopup="menu"]')!;
+    flushSync(() => trigger.click());
+    // OpenMausBot-X draws a message's menu through a portal at the document body, clear of the composer, so its items hang
+    // off the sheet the trigger names, not off the row.
+    const sheet = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+    const edit = [...(sheet?.querySelectorAll<HTMLButtonElement>('[role=menuitem]') ?? [])].find((item) => (item.textContent ?? "").startsWith("Edit"))!;
     flushSync(() => edit.click());
     const editor = () => host.querySelector<HTMLTextAreaElement>("textarea:not([aria-label])")!;
     expect(editor().value).toBe("Try the new model");

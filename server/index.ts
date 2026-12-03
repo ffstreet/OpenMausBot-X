@@ -44,7 +44,7 @@ import {
   type ApprovalMode,
 } from "../shared/approval-mode.ts";
 import { createApprovalModeSupport } from "./harness-capabilities.ts";
-import { isRoomApprovalMode, roomApprovalMode } from "./room-approval.ts";
+import { roomApprovalMode, roomApprovalPatch } from "./room-approval.ts";
 import { escapeAttribute } from "../src/lib/composer-attachments.ts";
 import { signInCardResumePrompt, signInCardWaits, signInOutcome } from "../shared/sign-in-request.ts"; import { createHandoffRequests } from "./host/handoff-requests.ts";
 
@@ -3076,7 +3076,6 @@ const liveApprovalMode = createLiveApprovalMode({ store, turnLevel: approvalMode
 function roomTurnApprovalMode(bot: BotRecord, threadId: string, orchestration?: GroupTurnOrchestration): ApprovalMode {
   const handoff = orchestration?.roomHandoffId ? coordinator.node(orchestration.roomHandoffId) : undefined;
   const own = delegatedLevel.roomTurn(bot, threadId, handoff?.parentId ? coordinator.node(handoff.parentId) : undefined);
-  // A room may carry a level of its own: then every bot in that topic runs at it, a moved-in conversation included.
   return roomApprovalMode(store.groupByThread(threadId), threadId, own, (level) => supportsApprovalMode(bot.modelSelection, level));
 }
 
@@ -3683,13 +3682,7 @@ function updateChannel(groupId: string, value: unknown, options: { admin?: boole
       else patch.section = trimmed;
     }
   }
-  if (body.approvalMode !== undefined) {
-    if (existing.dm) throw Object.assign(new Error("a direct-message chat keeps no level of its own"), { status: 400 });
-    if (body.approvalMode === null) patch.approvalMode = undefined;
-    else if (!isRoomApprovalMode(body.approvalMode))
-      throw Object.assign(new Error("a room's approval level must be ask, auto or full"), { status: 400 });
-    else patch.approvalMode = body.approvalMode;
-  }
+  roomApprovalPatch(body, patch, existing);
   // Admin-only, and the only way a room's floor widens; a Chief's PATCH never has it.
   const resetAudience = body.resetAudience !== undefined;
   if (resetAudience) {
@@ -9699,8 +9692,7 @@ async function runClaimedGroupMemberTurn(
     if (orchestration) { orchestration.result.outcome = "busy"; return true; }
     const message = serverLine(threadLanguage(threadId), "server.rooms.cloudComputerChanging", { bot: readyBot.name });
     store.appendMessage(threadId, { role: "bot", kind: "activity", from: { botId: readyBot.id, name: readyBot.name, color: readyBot.color }, tool: { name: message, ok: false } });
-    reportDispatchError(message);
-    return true;
+    reportDispatchError(message); return true;
   }
   roomSpeaker = { botId: bot.id, name: bot.name, color: bot.color, since: Date.now(),
     execution: operation?.stoppedContinuation ? undefined : topicExecution };
@@ -9731,9 +9723,7 @@ async function runClaimedGroupMemberTurn(
   const roomComputer = turnComputerPlan(readyBot, topicExecution, stoppedExecution, instance, builtInBrowserEnabled(cfg), inherited?.id);
   const roomPlan = roomComputer.plan, roomTeamComputer = roomComputer.teamComputerId ? inherited : undefined;
   const roomCloudProvider = stoppedExecution?.cloudBackend ?? (!roomTeamComputer && readyBot.cloudBackend === "vps" ? "vps" : "box");
-  if (roomPlan.computer === "cloud" && computerProviderConfigTransitions.has(roomCloudProvider)) {
-    throw new Error(serverLine(threadLanguage(threadId), "server.rooms.providerUpdating", { bot: readyBot.name }));
-  }
+  if (roomPlan.computer === "cloud" && computerProviderConfigTransitions.has(roomCloudProvider)) throw new Error(serverLine(threadLanguage(threadId), "server.rooms.providerUpdating", { bot: readyBot.name }));
   if (roomPlan.pinned && (roomGuestConfined || roomLinkLimited)) throw new Error("This turn cannot use a room topic's explicitly selected computer.");
   const roomKind = roomTeamComputer ? "box" : roomPlan.computer === "local" ? "thisComputer" : roomPlan.computer === "vm" ? "localVm"
     : roomPlan.computer === "cloud" ? roomCloudProvider : undefined;
