@@ -93,12 +93,16 @@ async function draw() {
   flushSync(() => root.render(createElement(BotEditorStore, { value, children })));
   await settle();
 }
+/** The menu a message's ⋯ trigger opened, wherever OpenMausBot-X's portal put it. */
+const menuSheet = (trigger: Element) => document.getElementById(trigger.getAttribute("aria-controls") ?? "");
 async function menuOf(mid: string) {
   const more = document.querySelector<HTMLButtonElement>(`[data-mid="${mid}"] button[aria-haspopup="menu"]`);
   if (!more) return [];
   flushSync(() => more.click());
   await settle();
-  const items = [...document.querySelectorAll<HTMLButtonElement>(`[data-mid="${mid}"] [role=menuitem]`)]
+  // OpenMausBot-X draws a message's menu through a portal at the document body, clear of the composer, so a row's items
+  // hang off the sheet its trigger names, not off the row.
+  const items = [...(menuSheet(more)?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])]
     .map((item) => ({ label: item.textContent ?? "", title: item.title, disabled: item.disabled }));
   flushSync(() => more.click());
   await settle();
@@ -123,6 +127,14 @@ beforeAll(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 9, 3, 23, 0));
   vi.stubGlobal("fetch", () => new Promise(() => {}));
+  // OpenMausBot-X closes a message menu once its trigger has left the chat scroller, and happy-dom lays nothing out: every
+  // box would sit at the origin, 0×0, and read as scrolled away. The scroller stands in for the whole chat here.
+  const bounds = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("glass-scroller")
+      ? { top: -10_000, bottom: 10_000, left: 0, right: 800, width: 800, height: 20_000, x: 0, y: -10_000, toJSON: () => ({}) } as DOMRect
+      : bounds.call(this);
+  });
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -131,6 +143,7 @@ beforeAll(async () => {
 });
 afterAll(() => {
   root.unmount();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });

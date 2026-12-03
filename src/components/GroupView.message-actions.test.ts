@@ -50,6 +50,10 @@ const hover = () => {
   for (const row of host.querySelectorAll(`[${MESSAGE_ROW}]`)) flushSync(() => row.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" })));
 };
 
+/** The menu a message's ⋯ trigger opened, wherever OpenMausBot-X's portal put it: a room's more menu is drawn through a
+ * portal at the document body, clear of the composer, not inside the row. */
+const menuSheet = (trigger: Element) => document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+
 function Boom(): ReactNode {
   throw new Error("markdown failed");
 }
@@ -102,8 +106,9 @@ describe("room message actions", () => {
       group: { ...room, messages }, members: [lead], locale: "en", messages, transcript: messages, onReply: () => {},
     })));
     hover();
-    flushSync(() => host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click());
-    const items = [...host.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
+    flushSync(() => trigger.click());
+    const items = [...(menuSheet(trigger)?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
     expect(items.map((item) => item.textContent)).toEqual(expect.arrayContaining(["Read this aloud", "Show raw markdown", "Pin message", "Copy message ID"]));
     const speak = items.find((item) => item.textContent === "Read this aloud");
     expect(speak?.title).toBe("Add an ElevenLabs key in an agent profile to read messages aloud");
@@ -122,8 +127,9 @@ describe("room message actions", () => {
     const bar = host.querySelector('[data-testid="message-actions"]')!;
     const button = bar.querySelector<HTMLButtonElement>('button[aria-label="Read this aloud"]');
     expect(button?.disabled).toBe(false);
-    flushSync(() => host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click());
-    const items = [...host.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].map((item) => item.textContent);
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
+    flushSync(() => trigger.click());
+    const items = [...(menuSheet(trigger)?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])].map((item) => item.textContent);
     expect(items).toEqual(expect.arrayContaining(["Show raw markdown", "Pin message"]));
     expect(items).not.toContain("Read this aloud");
   });
@@ -133,7 +139,7 @@ describe("room message actions", () => {
     const openMenu = (id: string) => {
       const trigger = host.querySelector<HTMLButtonElement>(`[data-mid="${id}"] button[aria-haspopup="menu"]`)!;
       flushSync(() => trigger.click());
-      return [...host.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((item) => item.textContent === "Edit message");
+      return [...(menuSheet(trigger)?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])].find((item) => item.textContent === "Edit message");
     };
     expect(openMenu("first")).toBeUndefined();
     const edit = openMenu("latest");
