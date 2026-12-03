@@ -3167,6 +3167,7 @@
   "chat.run.showSteps": "Show every step",
   "chat.run.more": "+{count} more",
   "composer.command.goalDesc": "Keep a team working until the goal is complete",
+  "composer.command.skillsDesc": "List this room's skills, where each winning copy comes from, and which AI can run them",
   "composer.command.goalBotDesc": "Keep this bot working until the goal is complete",
   "composer.command.learnDesc": "Draft a reusable skill from this conversation",
   "composer.command.setupDesc": "Have this bot interview you and set itself up",

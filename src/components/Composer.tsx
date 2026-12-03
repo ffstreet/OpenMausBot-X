@@ -15,6 +15,7 @@ import { ELEVATED_CARD, ELEVATED_COMPOSER, ELEVATED_FLOAT } from "./elevated";
 import { uploadDraftImage } from "@/lib/composer-uploads";
 import { intakeFilesWithNotice } from "@/lib/attach-notice";
 import { activeLocale, t } from "@/lib/i18n";
+import { RoomSkillsOverview } from "./RoomSkillsOverview";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { isDictationToggle, isMacPlatform } from "@/lib/keyboard-shortcuts";
 import { imeComposing, sendKeyLabel, sendsMessage, useSendKey } from "@/lib/send-key";
@@ -103,7 +104,7 @@ import {
   slashCommandMatches,
   type ComposerSlashCommand,
 } from "@/lib/composer-commands";
-import { useSlashSkills } from "@/lib/use-slash-skills";
+import { useRoomSlashSkills, useSlashSkills } from "@/lib/use-slash-skills";
 import { randomUuid } from "@/lib/random-uuid";
 import { conversationCommands, useComposerThreadCommand } from "./use-composer-thread-command";
 
@@ -252,6 +253,7 @@ export function Composer({
   const [highlight, setHighlight] = useState(0);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [dismissedSlashAt, setDismissedSlashAt] = useState<number | null>(null);
+  const [skillsOverviewOpen, setSkillsOverviewOpen] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const draftIdRef = useRef(draftId);
   draftIdRef.current = draftId;
@@ -326,6 +328,7 @@ export function Composer({
   const slash = composerSlashTrigger(text, caret);
   const locale = activeLocale();
   const slashSkills = useSlashSkills(group || isPlaceId(bot?.id) ? undefined : bot?.id, threadId, Boolean(slash) && slash?.start !== dismissedSlashAt);
+  const roomSlashSkills = useRoomSlashSkills(group?.id, threadId, Boolean(group) && Boolean(slash) && slash?.start !== dismissedSlashAt);
   const canLearn = skillAuthoringEnabled(state.config) && !isPlaceId(bot?.id) &&
     (group ? (members ?? []).some((member) => supportsAgents(state.instances, member)) : supportsAgents(state.instances, bot));
   const commandCandidates = useMemo(() => {
@@ -353,11 +356,12 @@ export function Composer({
       description: t("composer.command.setupDesc"),
     }, { kind: "command", id: "burst", label: "/burst", description: t("composer.command.burstDesc") });
     if (builtIns && forkOwnerId) available.push({ kind: "command", id: "fork", label: "/fork", description: t("composer.command.forkDesc") });
+    if (builtIns && group && !group?.dm) available.push({ kind: "command", id: "skills", label: "/skills", description: t("composer.command.skillsDesc") });
     if (builtIns && threadCommandAvailable && bot) available.push(...conversationCommands(startedThread));
-    available.push(...skillSlashCommands(slashSkills).filter((command) => !available.some((builtIn) => builtIn.id === command.id)));
+    available.push(...skillSlashCommands(group ? roomSlashSkills : slashSkills).filter((command) => !available.some((builtIn) => builtIn.id === command.id)));
     return available.filter((command) => slashCommandMatches(command, slash.query))
       .sort((a, b) => Number(b.id === slash.query.toLowerCase()) - Number(a.id === slash.query.toLowerCase()));
-  }, [slash, dismissedSlashAt, group, bot, threadCommandAvailable, startedThread, canLearn, state.instances, locale, slashSkills, forkOwnerId]);
+  }, [slash, dismissedSlashAt, group, bot, threadCommandAvailable, startedThread, canLearn, state.instances, locale, slashSkills, roomSlashSkills, forkOwnerId]);
   const commandPickerOpen = commandCandidates.length > 0;
 
   const mention = mentionQueryAt(text, caret); const teammates = useTeammates(); const viewer = useViewerEmail();
@@ -418,6 +422,7 @@ export function Composer({
 
   const pickCommand = (command: ComposerSlashCommand | undefined) => {
     if (!slash || !command) return;
+    if (command.id === "skills") { setSkillsOverviewOpen((open) => !open); setDismissedSlashAt(slash.start); return; }
     const spaceAfter = /^\s/.test(text.slice(slash.end)) ? "" : " ";
     const replacement = command.kind === "skill" ? `${command.label}${spaceAfter}`
       : builtInCommandText(command.id);
@@ -742,6 +747,7 @@ export function Composer({
         <ComposerFailedSends draftId={draftId} failedSends={failedSends} onRetry={retryFailedSend} />
         <SlashCommandMenu listRef={commandListRef} motion={commandMotion} commands={commandCandidates} highlight={highlight}
           onPick={pickCommand} onHighlight={setHighlight} />
+        {skillsOverviewOpen && group && !group.dm && <RoomSkillsOverview groupId={group.id} threadId={threadId} onClose={() => { setSkillsOverviewOpen(false); inputRef.current?.focus(); }} />}
         <MentionMenu listRef={mentionListRef} motion={mentionMotion} choices={candidates} highlight={highlight}
           everyoneCount={mentionEveryoneCount} onPick={pickMention} onHighlight={setHighlight} />
         {approval && (

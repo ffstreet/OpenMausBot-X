@@ -1009,7 +1009,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       }
       // --strict-mcp-config makes this the CLI's only MCP source, so the bot project's servers merge
       // last, never shadowing a harness mount. Never for a guest: its folder could declare a command.
-      if (isolated && turn.cwd && !shellOff(turn)) {
+      if (isolated && turn.cwd && !shellOff(turn) && turn.projectConfigUntrusted !== true) {
         for (const [name, server] of Object.entries(projectMcpServers(turn.cwd))) {
           if (Object.hasOwn(mcpServers, name)) continue;
           mcpServers[name] = server;
@@ -1061,7 +1061,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const own: Record<string, unknown> = { ...authSettings, env: { ...authSettings.env, ENABLE_TOOL_SEARCH: toolSearch, ...(isolated ? CLAUDE_OWN_MEMORY_OFF : {}) } };
       // Project-only settings still find the personal memory and rules via ancestors when the bot lives under HOME.
       if (isolated) own.claudeMdExcludes = [join(homedir(), ".claude", "CLAUDE.md"), join(homedir(), ".claude", "rules", "**")];
-      if (hooks) own.hooks = claudeHookSettings(HOOK_HELPER_PATH);
+      if (hooks) own.hooks = claudeHookSettings(HOOK_HELPER_PATH); if (turn.projectConfigUntrusted) own.disableAllHooks = true; // an unconfirmed room folder runs with hooks off
       if (shellOff(turn)) own.permissions = GUEST_CLAUDE_PERMISSIONS;
       // Approvals and browser credentials expire at the turn boundary; native background workers and cron jobs must not outlive it.
       env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = env.CLAUDE_CODE_DISABLE_CRON = "1";

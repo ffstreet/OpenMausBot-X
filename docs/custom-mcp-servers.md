@@ -493,11 +493,24 @@ itself, the way Claude Code loads `.claude/skills`. There is no switch. Claude
 Code loads `.claude/skills` and Codex loads `.agents/skills` themselves, and
 those show as the engine's own skills, each with the bot's own switch. A bot's
 prompt lists each project skill with its SKILL.md path and `/name` runs it,
-except one marked `user-invocable: false`, which only the model uses. A
+except one marked `user-invocable: false` in its frontmatter — OpenMausBot's own lists call such a skill model-only (`modelOnly`). A
 SKILL.md must be a plain file of a skill's size, and a skill folder linked to a
 place outside the project is skipped. The bot's own, library and brought-in skills keep
 their names, an engine without file tools gets none, and they never travel in a
 bot or team package.
+
+In a room whose working folder is such a project, the room folder's skills win every same-name: a room
+folder's copy runs before the bot's own, the person's own folders, or the library's. The `/` menu of a room
+lists every member bot's skills against that folder, each naming where its copy comes from and which engines
+can run it.
+
+A room folder can also carry harness files an engine reads by itself (`.claude/settings.json`, `.mcp.json`,
+`.codex/config.toml`). Until an admin confirms the folder's project configuration, OpenMausBot loads none of
+them itself — the folder's `.mcp.json` servers stay out of Claude turns and its hooks stay off — and setting
+the folder's working folder reports what was found. The confirmation binds to one set: the folder's skill
+names plus each harness file's contents, so a commit that touches neither never asks again, and a new skill
+or an edited file asks once more. `PATCH /api/groups/:id` accepts `{ "projectTrust": { "confirmed": true } }`
+from an admin; the room's working folder and this confirmation are admin-only fields.
 
 The switch drops the CLI flag `--strict-mcp-config` (Claude Code 1.0.60+)
 while keeping `--setting-sources project` (1.0.122+). The environment variable
