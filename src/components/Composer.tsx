@@ -747,9 +747,7 @@ export function Composer({
         <ComposerFailedSends draftId={draftId} failedSends={failedSends} onRetry={retryFailedSend} />
         <SlashCommandMenu listRef={commandListRef} motion={commandMotion} commands={commandCandidates} highlight={highlight}
           onPick={pickCommand} onHighlight={setHighlight} />
-        {skillsOverviewOpen && group && !group.dm && (
-          <RoomSkillsOverview groupId={group.id} threadId={threadId} onClose={() => { setSkillsOverviewOpen(false); inputRef.current?.focus(); }} />
-        )}
+        {skillsOverviewOpen && group && !group.dm && <RoomSkillsOverview groupId={group.id} threadId={threadId} onClose={() => { setSkillsOverviewOpen(false); inputRef.current?.focus(); }} />}
         <MentionMenu listRef={mentionListRef} motion={mentionMotion} choices={candidates} highlight={highlight}
           everyoneCount={mentionEveryoneCount} onPick={pickMention} onHighlight={setHighlight} />
         {approval && (

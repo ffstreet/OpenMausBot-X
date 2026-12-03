@@ -103,3 +103,51 @@ export function roomTrustState(roomDir: string, record: RoomTrustRecord | undefi
   if (record.hash !== hash) return { state: "changed", files, hash };
   return { state: "trusted", hash };
 }
+
+export function applyRoomFolderPatch(
+  body: { cwd?: unknown; projectTrust?: unknown },
+  patch: { cwd?: unknown; projectTrust?: unknown },
+  existing: { dm?: unknown; pinnedCwd?: unknown; cwd?: unknown },
+  admin: boolean,
+  validateBotCwd: (value: unknown) => { ok: true; cwd: string | null } | { ok: false; error: string },
+): void {
+  if (roomFolderFieldsTouched(body)) requireFolderAdmin(admin);
+  if (body.cwd !== undefined) {
+    if (existing.dm) throw Object.assign(new Error("direct-message channels cannot have a working folder"), { status: 400 });
+    if (existing.pinnedCwd !== undefined) {
+      throw Object.assign(new Error("the room's working folder is fixed after its first turn"), { status: 409 });
+    }
+    const checked = validateBotCwd(body.cwd);
+    if (!checked.ok) throw Object.assign(new Error(checked.error), { status: 400 });
+    patch.cwd = checked.cwd ?? undefined;
+    if (!checked.cwd) patch.projectTrust = undefined;
+  }
+  if (body.projectTrust !== undefined) {
+    if (body.projectTrust === null) patch.projectTrust = undefined;
+    else if (typeof body.projectTrust === "object" && (body.projectTrust as { confirmed?: unknown }).confirmed === true) {
+      const dir = (patch.cwd as string | undefined) ?? (existing.cwd as string | undefined);
+      if (!dir) throw Object.assign(new Error("set the room's working folder before confirming its project configuration"), { status: 400 });
+      const hash = roomTrustHash(dir);
+      const asked = (body.projectTrust as { hash?: unknown }).hash;
+      if (typeof asked === "string" && asked !== hash) {
+        throw Object.assign(new Error("the folder's project configuration changed; confirm the current set again"), { status: 409 });
+      }
+      patch.projectTrust = { hash, at: Date.now() };
+    } else throw Object.assign(new Error("projectTrust must be { confirmed: true } or null"), { status: 400 });
+  }
+}
+
+export function roomSkillTurnNotes(
+  group: { cwd?: unknown; projectTrust?: RoomTrustRecord },
+  turnCwd: unknown,
+  worksInWorkspace: boolean,
+  note: (dir: string) => string,
+  text: string,
+): { dir: string | null; untrusted: boolean; tail: string } {
+  const dir = turnCwd && group.cwd && turnCwd === group.cwd ? (group.cwd as string) : null;
+  const harness = dir ? roomTrustState(dir, group.projectTrust) : undefined;
+  const untrusted = harness?.state === "unconfirmed" || harness?.state === "changed";
+  const noteText = worksInWorkspace && dir ? note(dir) : "";
+  const tail = noteText && noteText !== text ? `\n\n${noteText}` : "";
+  return { dir, untrusted, tail };
+}

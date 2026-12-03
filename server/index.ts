@@ -75,7 +75,7 @@ import { createImageToolRoutes } from "./routes/image-tools.ts"; import { create
 import { createImageSettingsRoutes } from "./routes/image-settings.ts";
 import { fitsOnOneLine, parseBotProfilePatch } from "./bot-profile.ts"; import { createBotFields } from "./create-bot-fields.ts";
 import { checkedDirectRoute } from "./turn-route.ts"; import { QuickModelFallback } from "./quick-model-fallback.ts"; import { COMPUTER_JOURNAL_PATH, createSavedSteps, personRequest, savedStepsEnabled } from "./saved-steps/saved-steps.ts";
-import { groupTurnCwd } from "./room-cwd.ts"; import { roomFolderFieldsTouched, requireFolderAdmin, roomTrustHash, roomTrustState } from "./room-trust.ts"; import { queueStoppedRoomTurn, roomWorkState } from "./host/room-work-state.ts";
+import { groupTurnCwd } from "./room-cwd.ts"; import { applyRoomFolderPatch, roomSkillTurnNotes } from "./room-trust.ts"; import { queueStoppedRoomTurn, roomWorkState } from "./host/room-work-state.ts";
 import { RoomTurnDeadline, RoomTurnStallRegistry, effectiveRoomTurnTimeoutMinutes, parseConversationTurnTimeout, roomTurnTimeoutMessage } from "./room-turn-timeout.ts";
 import { roomTurnEnd, type RoomClaimEnd } from "./room-turn-end.ts";
 import { applyHoldDirective, classifyHoldDirective, heldMemberLine, rememberHeldMessage, stopWordPlacement } from "./room-holds.ts";
@@ -3664,32 +3664,7 @@ function updateChannel(groupId: string, value: unknown, options: { admin?: boole
     if (!parsed.ok) throw Object.assign(new Error(parsed.error), { status: 400 });
     patch.turnTimeoutMinutes = parsed.minutes;
   }
-  // The room's folder and its confirmed project configuration are admin-only, like resetAudience: a bot's or
-  // a Chief's PATCH never carries them (channels.ts gates sessions; the internal room tools pass admin: false).
-  if (roomFolderFieldsTouched(body)) requireFolderAdmin(admin);
-  if (body.cwd !== undefined) {
-    if (existing.dm) throw Object.assign(new Error("direct-message channels cannot have a working folder"), { status: 400 });
-    if (existing.pinnedCwd !== undefined) {
-      throw Object.assign(new Error("the room's working folder is fixed after its first turn"), { status: 409 });
-    }
-    const checked = validateBotCwd(body.cwd);
-    if (!checked.ok) throw Object.assign(new Error(checked.error), { status: 400 });
-    patch.cwd = checked.cwd ?? undefined;
-    if (!checked.cwd) patch.projectTrust = undefined;
-  }
-  if (body.projectTrust !== undefined) {
-    if (body.projectTrust === null) patch.projectTrust = undefined;
-    else if (typeof body.projectTrust === "object" && (body.projectTrust as { confirmed?: unknown }).confirmed === true) {
-      const dir = (patch.cwd as string | undefined) ?? existing.cwd;
-      if (!dir) throw Object.assign(new Error("set the room's working folder before confirming its project configuration"), { status: 400 });
-      const hash = roomTrustHash(dir);
-      const asked = (body.projectTrust as { hash?: unknown }).hash;
-      if (typeof asked === "string" && asked !== hash) {
-        throw Object.assign(new Error("the folder's project configuration changed; confirm the current set again"), { status: 409 });
-      }
-      patch.projectTrust = { hash, at: Date.now() };
-    } else throw Object.assign(new Error("projectTrust must be { confirmed: true } or null"), { status: 400 });
-  }
+  applyRoomFolderPatch(body, patch, existing, admin, validateBotCwd);
   if (body.pinnedMessageId !== undefined) {
     if (body.pinnedMessageId === null || body.pinnedMessageId === "") patch.pinnedMessageId = undefined;
     else if (typeof body.pinnedMessageId === "string" && /^[\w-]+$/.test(body.pinnedMessageId)) {
@@ -9949,13 +9924,7 @@ async function runClaimedGroupMemberTurn(
       ? ensureTaskWorkspaceWithSkills(bot.id, threadId, skillsHost.turnImports(bot, threadId, instance))
       : roomTask?.conversationMove && roomTask.pinnedCwd === null ? undefined : groupTurnCwd(workspace, () => store.pinGroupCwd(readyGroup.id, threadId));
   assertRoomFolder(cwd); if (workspace && bot.memoryEnabled !== false) beginMemoryTurn(teamHost.layer(bot.id, threadId), threadId); if (workspace) { botBox.lend(bot.id, threadId, teamHost.layerDirs(bot.id, threadId)); teamFilesHost.beginTurn(bot.id, threadId); }
-  const roomDirForSkills = readyGroup.cwd && cwd === readyGroup.cwd ? readyGroup.cwd : null;
-  const roomHarness = roomDirForSkills ? roomTrustState(roomDirForSkills, readyGroup.projectTrust) : undefined;
-  const roomProjectUntrusted = roomHarness?.state === "unconfirmed" || roomHarness?.state === "changed";
-  const roomSkillCommandNote = worksInWorkspace && roomDirForSkills
-    ? skillsHost.expandSkillCommand(bot, threadId, latestUser?.text ?? "", instance, [], false, false, roomDirForSkills)
-    : "";
-  const roomSkillTail = roomSkillCommandNote && roomSkillCommandNote !== (latestUser?.text ?? "") ? `\n\n${roomSkillCommandNote}` : "";
+  const roomSkill = roomSkillTurnNotes(readyGroup, cwd, worksInWorkspace, (dir) => skillsHost.expandSkillCommand(bot, threadId, latestUser?.text ?? "", instance, [], false, false, dir), latestUser?.text ?? "");
   {
     const drift = checkSoulDrift(bot.id, bot.soul ?? "", bot.soulHash ?? "");
     if (drift.drift !== Boolean(bot.soulDrift)) store.patchBot(bot.id, { soulDrift: drift.drift });
@@ -10003,7 +9972,7 @@ async function runClaimedGroupMemberTurn(
     { id: "section-context", label: "Section context", text: sectionContextSystemPrompt(bot.section) },
     { id: "team-memory", label: "Team memory", text: teamMemory.systemPrompt(bot.section) + (integrations.agents ? TEAM_MEMORY_PROMPT : "") },
     { id: "memory-rules", label: "How memory works", text: memoryRulesPrompt(teamHost.layer(bot.id, threadId), roomMemoryOpts) }, { id: "memory", label: "Memory", text: roomMemory ? `\n${roomMemory.trim()}` : "" },
-    { id: "skills", label: "Skills index", text: workspace ? skillsHost.skillsIndex(bot, threadId, instance, cwd ?? null, roomDirForSkills)
+    { id: "skills", label: "Skills index", text: workspace ? skillsHost.skillsIndex(bot, threadId, instance, cwd ?? null, roomSkill.dir)
       : skillsHost.vmProjectIndex(readyBot, threadId, instance, !CLOUD_HOME && !roomGuestConfined && !roomLinkLimited && integrations.agents?.env?.OMB_LOCAL_VM === "1" ? roomVmTarget?.workspaceDir : undefined, readyGroup.cwd ?? null) },
     { id: "skill-instructions", label: "Skill instructions", text: renderSkillInstructions(selectedSkills, { includeRoot: Boolean(workspace) }) },
     { id: "playbooks", label: "Playbooks", text: installedPlaybookInstructions(text, bot.playbooks) },
@@ -10140,7 +10109,7 @@ async function runClaimedGroupMemberTurn(
       threadId, botId: readyBot.id, claimId: internalGeneration, instance, guestConfined: roomGuestConfined || roomLinkLimited, reset: Boolean(roomReset), hooks: Boolean(integrations.hooks),
       context: () => ({ ...roomMemberContexts.forThread(threadId)?.[readyBot.id], compactAt: nativeCompactTokens(instance, roomSelection.model) }),
       config: [roomSystem.stable, cwd, roomSelection, turnApprovalMode, roomToolScope, roomUserMcp, integrations],
-      window: roomWindow, tail: roomTail + roomSkillTail, wrap: (body) => withTurnClock(clock, withRecalled(roomRecalled, roomPick + attachmentsForBox(withAttachmentContents(body, !worksInWorkspace || roomGuestConfined || roomLinkLimited), cwd, { botId: readyBot.id, threadId }) + roomShareNote.text + devsReports.note(threadId, Boolean(integrations.agents)))),
+      window: roomWindow, tail: roomTail + roomSkill.tail, wrap: (body) => withTurnClock(clock, withRecalled(roomRecalled, roomPick + attachmentsForBox(withAttachmentContents(body, !worksInWorkspace || roomGuestConfined || roomLinkLimited), cwd, { botId: readyBot.id, threadId }) + roomShareNote.text + devsReports.note(threadId, Boolean(integrations.agents)))),
     });
     guardTurnDispatch(roomShareNote.after(instance.adapter.sendTurn(linkLimits.input(roomLinkLimited, instance, {
         ...roomSession.send,
@@ -10160,7 +10129,7 @@ async function runClaimedGroupMemberTurn(
         ...(integrations.browser && browserIsThePlace(roomPlan) ? { preloadBrowserTools: true } : {}),
         ...skillsHost.turnSettings(readyBot, threadId, instance, managedPolicy.restrictsMcp(), cwd),
         botSettingsFile: botSettingsFile(readyBot),
-        ...(roomProjectUntrusted ? { projectConfigUntrusted: true } : {}),
+        ...(roomSkill.untrusted ? { projectConfigUntrusted: true } : {}),
         ...(instance.instanceId === roomSelection.instanceId
           ? memberTurnSelection(roomSelection)
           : { model: instance.models.default }),
