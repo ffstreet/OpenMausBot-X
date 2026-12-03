@@ -1,4 +1,4 @@
- #!/usr/bin/env node
+  #!/usr/bin/env node
 // Applies the room-skills v3 P0+P1 changes by exact-match edits, run from the repository root.
 // Every edit must match exactly once; a miss or a double hit fails the run before anything is written.
 import { readFileSync, writeFileSync } from "node:fs";
