@@ -46,12 +46,3 @@ jobs:
           fi
           git commit -m "Room skills v3: P0 trust gate + P1 room menu and priority"
           git push origin room-skills-p0p1-x
-      - name: Record failure marker
-        if: failure()
-        run: |
-          git config user.name "Indigo (OpenMausBot-X)"
-          git config user.email "indigo@openmausbot-x.local"
-          git status --short > patches/room-skills/last-failure.txt || true
-          git add patches/room-skills/last-failure.txt || true
-          git commit -m "room-skills: record apply failure marker" || true
-          git push origin room-skills-p0p1-x || true
