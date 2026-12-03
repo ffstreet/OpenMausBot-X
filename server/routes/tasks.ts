@@ -146,11 +146,11 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
     if (m && ((method === "POST" && !m[2]) || (method === "PATCH" && m[2]) || (method === "DELETE" && m[2]))) {
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
-      if (m[2] && !store.project(bot.id, m[2])) return json(res, 404, { error: "no such folder" });
       if (method === "DELETE") {
         const updated = store.deleteProject(bot.id, m[2]!);
-        return json(res, 200, { bot: publicBot(updated!) });
+        return updated ? json(res, 200, { bot: publicBot(updated) }) : json(res, 404, { error: "no such folder" });
       }
+      if (m[2] && !store.project(bot.id, m[2])) return json(res, 404, { error: "no such folder" });
       const body = await readBody(req);
       if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be a JSON object" });
       if (Object.keys(body).some((key) => key !== "name" && key !== "emoji")) {

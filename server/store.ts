@@ -1948,11 +1948,12 @@ export class Store {
   deleteProject(botId: string, projectId: string): BotRecord | null {
     const bot = this.own(botId);
     if (!bot || !this.project(botId, projectId)) return null;
-    bot.projects = bot.projects!.filter((project) => project.id !== projectId);
-    for (const task of bot.tasks ?? []) {
-      if (task.projectId === projectId) delete task.projectId;
-    }
-    this.saveBots();
+    commitRegistryChange(bot, "bots.json", "the folder deletion", () => this.saveBots(), () => {
+      bot.projects = bot.projects!.filter((project) => project.id !== projectId);
+      for (const task of bot.tasks ?? []) {
+        if (task.projectId === projectId) delete task.projectId;
+      }
+    });
     this.emit({ type: "bot", botId });
     return bot;
   }

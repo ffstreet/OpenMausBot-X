@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -123,6 +123,32 @@ describe("organizational folders through an isolated HTTP fixture", () => {
     expect(persistedBot(bot.id).projects).toEqual(fresh.projects);
     expect(fresh.tasks).toEqual(before.tasks);
     expect(fresh.threadId).toBe(before.threadId);
+  });
+
+  it("keeps a folder and its conversations visible after a save fails, then allows deletion to be retried", async () => {
+    const bot = (await api("POST", "/api/bots", { name: "Folder deletion retry" })).body.bot;
+    const projectsPath = `/api/bots/${bot.id}/projects`;
+    const folder = (await api("POST", projectsPath, { name: "Retry folder" })).body.project;
+    const task = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Keep me", projectId: folder.id })).body.task;
+    const folderPath = `${projectsPath}/${folder.id}`;
+    const registry = join(fixture.info.dataDir, "bots.json");
+    const backup = `${registry}.before-delete`;
+    renameSync(registry, backup);
+    mkdirSync(registry);
+    try {
+      expect((await api("DELETE", folderPath)).status).toBe(500);
+      const unchanged = await getBot(bot.id);
+      expect(unchanged.projects).toEqual([folder]);
+      expect(unchanged.tasks.find((item: any) => item.threadId === task.threadId)?.projectId).toBe(folder.id);
+    } finally {
+      rmdirSync(registry);
+      renameSync(backup, registry);
+    }
+    expect((await api("DELETE", folderPath)).status).toBe(200);
+    const saved = persistedBot(bot.id);
+    expect(saved.projects ?? []).toEqual([]);
+    expect(saved.tasks.find((item: any) => item.threadId === task.threadId)).toMatchObject({ title: "Keep me" });
+    expect(saved.tasks.find((item: any) => item.threadId === task.threadId)).not.toHaveProperty("projectId");
   });
 
   it("rejects incomplete, duplicate, foreign and malformed reorder requests and invalid emoji", async () => {

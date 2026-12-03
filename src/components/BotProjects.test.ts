@@ -77,7 +77,7 @@ describe("folder controls", () => {
   it("provides a keyboard-reachable actions menu without a hidden double-click gesture", () => {
     const markup = renderToStaticMarkup(createElement(FolderActions, {
       project: bot.projects![0]!, canMoveUp: false, canMoveDown: true, canMarkRead: true, saving: false,
-      menu: null, onMenuChange: vi.fn(), onEdit: vi.fn(), onMove: vi.fn(), onMarkRead: vi.fn(),
+      menu: null, onMenuChange: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn(), onMove: vi.fn(), onMarkRead: vi.fn(),
     }));
     expect(markup).toContain('aria-label="Actions for Email folder"');
     expect(markup).toContain('aria-haspopup="menu" aria-expanded="false"');
@@ -90,7 +90,7 @@ describe("folder controls", () => {
   ])("offers a read-only folder action with canMarkRead=$canMarkRead and saving=$saving", ({ canMarkRead, saving, disabled }) => {
     const markup = renderToStaticMarkup(createElement(FolderActions, {
       project: { id: "archive", name: "Archived" }, canMoveUp: false, canMoveDown: false, canMarkRead, saving,
-      menu: { left: 990, top: 790 }, onMenuChange: vi.fn(), onEdit: vi.fn(), onMove: vi.fn(), onMarkRead: vi.fn(),
+      menu: { left: 990, top: 790 }, onMenuChange: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn(), onMove: vi.fn(), onMarkRead: vi.fn(),
     }));
     expect(markup).toContain('role="menu" aria-label="Actions for Archived folder"');
     expect(markup).toContain("left:772px;top:620px");
@@ -100,5 +100,13 @@ describe("folder controls", () => {
     expect(readButton).toContain('role="menuitem"');
     expect(markup).not.toContain("Approve");
     expect(markup).not.toContain("Dismiss");
+  });
+  it("opens directly to the confirmation and names the folder and what happens to its conversations", () => {
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null,
+      createElement(BotProjectDialog, { bot, project: bot.projects![0], startDeleting: true, onClose: vi.fn() })));
+    expect(markup).toContain("Email");
+    expect(markup).toContain("Delete folder, keep threads");
+    expect(markup).toContain("All conversation history is kept.");
+    expect(markup).not.toContain("Folder name");
   });
 });

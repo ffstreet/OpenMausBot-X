@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStoreDispatch } from "@/state/store-select";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowUp, CheckCheck, Folder, MoreHorizontal, Pencil, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCheck, Folder, MoreHorizontal, Pencil, Plus, Trash2, X } from "lucide-react";
 import { type Bot, type BotProject } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { MENU_SHEET } from "./menu-recipe";
@@ -25,7 +25,7 @@ export function navigateThreadMenu(event: React.KeyboardEvent<HTMLDivElement>) {
   buttons[next]?.focus();
 }
 
-export function FolderActions({ project, canMoveUp, canMoveDown, canMarkRead, saving, menu, onMenuChange, onEdit, onMove, onMarkRead }: {
+export function FolderActions({ project, canMoveUp, canMoveDown, canMarkRead, saving, menu, onMenuChange, onEdit, onDelete, onMove, onMarkRead }: {
   project: BotProject;
   canMoveUp: boolean;
   canMoveDown: boolean;
@@ -34,6 +34,7 @@ export function FolderActions({ project, canMoveUp, canMoveDown, canMarkRead, sa
   menu: { left: number; top: number } | null;
   onMenuChange: (menu: { left: number; top: number } | null) => void;
   onEdit: () => void;
+  onDelete: () => void;
   onMove: (direction: -1 | 1, onSaved: () => void) => void;
   onMarkRead: (onSaved: () => void) => void;
 }) {
@@ -52,6 +53,10 @@ export function FolderActions({ project, canMoveUp, canMoveDown, canMarkRead, sa
     window.addEventListener("mousedown", outside);
     return () => window.removeEventListener("mousedown", outside);
   }, [menu]);
+  useLayoutEffect(() => {
+    const element = menuRef.current;
+    if (menu && element) element.style.top = `${Math.max(8, Math.min(menu.top, window.innerHeight - element.offsetHeight - 8))}px`;
+  }, [menu]);
   const move = (direction: -1 | 1) => onMove(direction, close);
   const motion = useHeldMenuMotion(menu);
   const shown = motion.value;
@@ -64,20 +69,22 @@ export function FolderActions({ project, canMoveUp, canMoveDown, canMarkRead, sa
       onClick={(event) => { if (menu) { close(); return; } const rect = event.currentTarget.getBoundingClientRect(); onMenuChange({ left: rect.left, top: rect.bottom + 4 }); }}
       className="flex size-6 shrink-0 items-center justify-center rounded opacity-0 hover:bg-raised hover:text-ink focus-visible:opacity-100 group-hover/folder:opacity-100 max-md:opacity-70 touch:opacity-70"><MoreHorizontal size={13} /></button>
     {motion.shown && position && createPortal(<div ref={menuRef} role="menu" aria-label={t("folder.actions", { name: project.name })} aria-busy={saving || undefined} data-thread-overlay style={position}
-      className={cn("fixed z-50 w-[220px]", MENU_SHEET, motion.className)} {...motion.exitProps}
+      className={cn("fixed z-50 max-h-[calc(100dvh-16px)] w-[220px] overflow-y-auto", MENU_SHEET, motion.className)} {...motion.exitProps}
       onMouseDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); } else navigateThreadMenu(event); }}>
       <button type="button" role="menuitem" onClick={() => { close(); onEdit(); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Pencil size={16} />{t("folder.settings")}</button>
       <button type="button" role="menuitem" disabled={!canMarkRead || saving} onClick={() => onMarkRead(close)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40"><CheckCheck size={16} />{t("folder.markRead")}</button>
       <button type="button" role="menuitem" disabled={!canMoveUp || saving} onClick={() => move(-1)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40"><ArrowUp size={16} />{t("folder.moveUp")}</button>
       <button type="button" role="menuitem" disabled={!canMoveDown || saving} onClick={() => move(1)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40"><ArrowDown size={16} />{t("folder.moveDown")}</button>
+      <button type="button" role="menuitem" disabled={saving} onClick={() => { close(); onDelete(); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-danger hover:bg-menu-hover disabled:opacity-40"><Trash2 size={16} aria-hidden="true" />{t("folder.delete")}</button>
     </div>, document.body)}
   </>;
 }
 
-export function BotProjectDialog({ bot, project, onClose, onCreated }: {
+export function BotProjectDialog({ bot, project, startDeleting = false, onClose, onCreated }: {
   bot: Bot;
   project?: BotProject;
+  startDeleting?: boolean;
   onClose: () => void;
   onCreated?: (project: BotProject) => void;
 }) {
@@ -87,29 +94,31 @@ export function BotProjectDialog({ bot, project, onClose, onCreated }: {
   const [choosingIcon, setChoosingIcon] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [deleting, setDeleting] = useState(startDeleting);
   const dialogRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const iconRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   useEffect(() => {
-    if (saving) dialogRef.current?.focus();
-    else if (error) nameRef.current?.focus();
-  }, [saving, error]);
-  useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    nameRef.current?.focus();
     return () => {
       if (opener?.isConnected) opener.focus();
       else document.querySelector<HTMLElement>(`[data-sidebar-bot-row="${CSS.escape(bot.id)}"]`)?.focus();
     };
   }, []);
+  useEffect(() => {
+    if (saving) dialogRef.current?.focus();
+    else if (deleting) cancelDeleteRef.current?.focus();
+    else nameRef.current?.focus();
+  }, [saving, deleting, error]);
+  const title = t(project ? deleting ? "folder.delete" : "folder.settings" : "folder.create");
   return createPortal(
     <div data-thread-overlay className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
-      onMouseDown={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onClose(); }}
+      onMouseDown={(event) => { event.stopPropagation(); if (!saving && event.target === event.currentTarget) onClose(); }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCloseRef.current(); }
+        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (!saving) onCloseRef.current(); }
         if (event.key !== "Tab") return;
         const controls = dialogRef.current?.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled])");
         if (!controls?.length) return;
@@ -118,13 +127,27 @@ export function BotProjectDialog({ bot, project, onClose, onCreated }: {
         if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
       }}>
-      <div ref={dialogRef} role="dialog" tabIndex={-1} aria-modal="true" aria-busy={saving || undefined} aria-label={t(project ? "folder.settings" : "folder.create")}
+      <div ref={dialogRef} role="dialog" tabIndex={-1} aria-modal="true" aria-busy={saving || undefined} aria-label={title}
         className="max-h-[85dvh] w-full max-w-[420px] overflow-y-auto rounded-2xl border border-hairline/50 bg-panel p-5 shadow-2xl">
         <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-[15px] font-semibold text-ink">{t(project ? "folder.settings" : "folder.create")}</h2>
-          <button type="button" onClick={onClose} aria-label={t("folder.close")} className="rounded p-1 text-ink-secondary hover:bg-raised"><X size={16} /></button>
+          <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
+          <button type="button" disabled={saving} onClick={onClose} aria-label={t("folder.close")} className="rounded p-1 text-ink-secondary hover:bg-raised disabled:opacity-40"><X size={16} /></button>
         </div>
-        <form onSubmit={(event) => {
+        {deleting && project ? <>
+          <p className="mb-2 break-words text-[13px] font-medium text-ink">{project.name}</p>
+          <p className="text-[12px] leading-relaxed text-ink-secondary">{t("folder.deleteBody")}</p>
+          {error && <p role="alert" className="mt-3 text-[12px] text-danger">{error}</p>}
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <button ref={cancelDeleteRef} type="button" disabled={saving} onClick={() => {
+              if (startDeleting) onClose();
+              else { setDeleting(false); setError(null); }
+            }} className="rounded-lg px-3 py-2 text-[13px] text-ink-secondary hover:bg-raised disabled:opacity-40">{t("common.cancel")}</button>
+            <button type="button" disabled={saving} onClick={() => {
+              setSaving(true); setError(null);
+              dispatch({ type: "deleteProject", botId: bot.id, projectId: project.id, onDeleted: onClose, onError: (message) => { setSaving(false); setError(message); } });
+            }} className="rounded-lg px-3 py-2 text-[13px] font-medium text-danger hover:bg-raised disabled:opacity-40">{t("folder.deleteConfirm")}</button>
+          </div>
+        </> : <form onSubmit={(event) => {
           event.preventDefault();
           if (!name.trim() || saving) return;
           setSaving(true);
@@ -157,21 +180,12 @@ export function BotProjectDialog({ bot, project, onClose, onCreated }: {
           <p className="mt-2 text-[12px] leading-relaxed text-ink-secondary">{t("folder.detail", { name: bot.name })}</p>
           {error && <p role="alert" className="mt-3 text-[12px] text-danger">{error}</p>}
           <div className="mt-5 flex justify-end gap-2">
-            <button type="button" onClick={onClose} className="rounded-lg px-3 py-2 text-[13px] text-ink-secondary hover:bg-raised">{t("common.cancel")}</button>
+            <button type="button" disabled={saving} onClick={onClose} className="rounded-lg px-3 py-2 text-[13px] text-ink-secondary hover:bg-raised disabled:opacity-40">{t("common.cancel")}</button>
             <button type="submit" disabled={!name.trim() || saving} className="rounded-lg bg-accent px-3 py-2 text-[13px] font-medium text-white disabled:opacity-40">{t(saving ? "folder.saving" : project ? "folder.save" : "folder.create")}</button>
           </div>
-        </form>
-        {project && <div className="mt-4 border-t border-hairline/40 pt-3">
-          {deleting ? <>
-            <p className="text-[12px] leading-relaxed text-ink-secondary">{t("folder.deleteBody")}</p>
-            <div className="mt-2 flex items-center gap-3">
-              <button type="button" disabled={saving} onClick={() => {
-                setSaving(true); setError(null);
-                dispatch({ type: "deleteProject", botId: bot.id, projectId: project.id, onDeleted: onClose, onError: (message) => { setSaving(false); setError(message); } });
-              }} className="text-[12px] text-danger hover:underline disabled:opacity-40">{t("folder.deleteConfirm")}</button>
-              <button type="button" onClick={() => setDeleting(false)} className="text-[12px] text-ink-secondary hover:underline">{t("common.cancel")}</button>
-            </div>
-          </> : <button type="button" disabled={saving} onClick={() => setDeleting(true)} className="text-[12px] text-danger hover:underline disabled:opacity-40">{t("folder.delete")}</button>}
+        </form>}
+        {project && !deleting && <div className="mt-4 border-t border-hairline/40 pt-3">
+          <button type="button" disabled={saving} onClick={() => { setError(null); setDeleting(true); }} className="text-[12px] text-danger hover:underline disabled:opacity-40">{t("folder.delete")}</button>
         </div>}
       </div>
     </div>, document.body,
