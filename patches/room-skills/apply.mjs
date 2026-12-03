@@ -14,6 +14,9 @@ edit("store-grouprecord", "server/store.ts",
 edit("store-patchpick", "server/store.ts",
   '"holds" | "heldMessages">>): GroupRecord | null {',
   '"holds" | "heldMessages" | "projectTrust">>): GroupRecord | null {');
+edit("store-privatekeys", "server/store.ts",
+  'export type GroupWirePrivateKeys = "installedPackage";',
+  'export type GroupWirePrivateKeys = "installedPackage" | "projectTrust";');
 edit("contracts-turninput", "server/contracts.ts",
   '  botSettingsFile?: string;\n  /** Per-call ceiling (ms) for this turn\'s MCP tools; absent is the driver\'s default (10 min). */',
   '  botSettingsFile?: string;\n  /** The turn\'s folder is a room folder whose project configuration no admin has confirmed (room-trust.ts): the\n   * driver loads none of the folder\'s harness files itself — no `.mcp.json` servers, and hooks stay off. */\n  projectConfigUntrusted?: boolean;\n  /** Per-call ceiling (ms) for this turn\'s MCP tools; absent is the driver\'s default (10 min). */');
