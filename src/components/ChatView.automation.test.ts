@@ -49,6 +49,8 @@ async function draw(messages: Message[]) {
   await settle();
 }
 const caption = (runId: string) => document.querySelector<HTMLElement>(`[data-automation-caption="${runId}"]`);
+/** The menu a message's ⋯ trigger opened, wherever OpenMausBot-X's portal put it. */
+const menuSheet = (trigger: Element) => document.getElementById(trigger.getAttribute("aria-controls") ?? "");
 async function regenerateOffers(): Promise<string[]> {
   const found: string[] = [];
   for (const row of document.querySelectorAll("[data-mid]")) {
@@ -56,7 +58,10 @@ async function regenerateOffers(): Promise<string[]> {
     if (!more) continue;
     flushSync(() => more.click());
     await settle();
-    if ([...row.querySelectorAll("[role=menuitem]")].some((item) => item.textContent === t("chat.regenerate"))) found.push(row.getAttribute("data-mid")!);
+    // OpenMausBot-X draws a message's menu through a portal at the document body, clear of the composer: a row's items are
+    // read off the sheet its trigger names.
+    const offered = [...(menuSheet(more)?.querySelectorAll("[role=menuitem]") ?? [])];
+    if (offered.some((item) => item.textContent === t("chat.regenerate"))) found.push(row.getAttribute("data-mid")!);
     flushSync(() => more.click());
     await settle();
   }
@@ -65,12 +70,21 @@ async function regenerateOffers(): Promise<string[]> {
 
 beforeAll(() => {
   vi.stubGlobal("fetch", () => new Promise(() => {}));
+  // OpenMausBot-X closes a message menu once its trigger has left the chat scroller, and happy-dom lays nothing out: every
+  // box would sit at the origin, 0×0, and read as scrolled away. The scroller stands in for the whole chat here.
+  const bounds = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("glass-scroller")
+      ? { top: -10_000, bottom: 10_000, left: 0, right: 800, width: 800, height: 20_000, x: 0, y: -10_000, toJSON: () => ({}) } as DOMRect
+      : bounds.call(this);
+  });
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
 });
 afterAll(() => {
   root.unmount();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 

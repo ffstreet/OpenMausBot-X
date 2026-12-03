@@ -21,7 +21,8 @@ vi.mock("@/state/store", async (importOriginal) => {
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 // The model picker in Advanced mode's footer reads a store this file does not build.
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
-vi.mock("@/lib/use-slash-skills", () => ({ useSlashSkills: () => [] }));
+// The composer also reads a room's skills from this module (the / menu's room entries); a bot chat has no room, so that hook answers nothing.
+vi.mock("@/lib/use-slash-skills", () => ({ useSlashSkills: () => [], useRoomSlashSkills: () => [] }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => false }));
 vi.mock("./CallView", () => ({ CallButton: () => null }));
 // A whole capabilities object: Advanced mode (on whenever a saved draft exists) renders the place chip, which reads

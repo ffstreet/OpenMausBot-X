@@ -105,6 +105,14 @@ function layout() {
   const scroller = (el: Element) => el.classList.contains("glass-scroller");
   Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get() { return scroller(this) ? 900 : 0; } });
   Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get() { return scroller(this) ? 120 * this.querySelectorAll("[data-mid]").length : 0; } });
+  // OpenMausBot-X closes a message menu once its trigger has left the chat scroller's box, and happy-dom lays nothing out:
+  // every box would sit at the origin, 0x0, inside nothing. The scroller's box covers the view it stands for.
+  const bounds = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return scroller(this)
+      ? { top: 0, bottom: 900, left: 0, right: 800, width: 800, height: 900, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+      : bounds.call(this);
+  });
 }
 
 /** A click on a bot in the sidebar: what its commit draws, then everything until the chat is quiet again. */
@@ -145,6 +153,7 @@ beforeAll(async () => {
 });
 afterAll(() => {
   flushSync(() => root.unmount());
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 

@@ -500,7 +500,7 @@ const rpmFields = execFileSync(
 for (const expected of [
   "Name: openmausbot",
   "Arch: x86_64",
-  `Version: ${JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version}`,
+  `Version: ${JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version.replace(/-/g, "~")}`,
 ]) {
   if (!rpmFields.includes(expected)) fail(`RPM metadata is missing ${JSON.stringify(expected)}`);
 }

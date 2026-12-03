@@ -699,6 +699,7 @@ describe("a Stop that wins against a provider dispatch", () => {
     const context = vm.createContext({
       watchdog,
       pendingCancelledProviderHandshakes: { mark: (threadId: string) => quarantined.push(threadId) },
+      roomMemberLock: { capacityChanged: () => {} },
       store: { bot: () => undefined },
       directTurnDispatchClaims: new Map([["t1", { id: "gen-1", botId: "bot1", threadId: "t1", phase: "dispatching" }]]),
       compactionControllers: new Map(), directTurnGenerationByThread: new Map([["t1", "gen-1"]]), clearTurnDigestState() {},

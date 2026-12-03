@@ -49,12 +49,21 @@ const segments = () => [...document.querySelectorAll("[data-reply-segment]")].ma
 
 beforeAll(() => {
   vi.stubGlobal("fetch", () => new Promise(() => {}));
+  // OpenMausBot-X closes a message menu once its trigger has left the chat scroller, and happy-dom lays nothing out: every
+  // box would sit at the origin, 0x0, and read as scrolled away. The scroller stands in for the whole chat here.
+  const bounds = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("glass-scroller")
+      ? { top: -10_000, bottom: 10_000, left: 0, right: 800, width: 800, height: 20_000, x: 0, y: -10_000, toJSON: () => ({}) } as DOMRect
+      : bounds.call(this);
+  });
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
 });
 afterAll(() => {
   root.unmount();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 

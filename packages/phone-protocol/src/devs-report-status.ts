@@ -19,11 +19,20 @@ export interface BugReportField {
 }
 
 const VERSION = /^v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+/** OpenMausBot-X names a fork build of a release `<release>-x<N>` (0.1.192-x1 is built from 0.1.192). It is that release
+ * with the fork's own changes, so it runs every fix the release does: not a pre-release of it. */
+const FORK_BUILD = /^(\d{1,6}\.\d{1,6}\.\d{1,6})-x\d{1,6}$/;
+
+/** The release a version names, without the fork build's suffix. */
+function releaseOf(version: string): string {
+  const forkBuild = FORK_BUILD.exec(version.trim());
+  return forkBuild ? forkBuild[1]! : version.trim();
+}
 
 /** Whether this app's version (`running`) is the release `fixedIn` or a later one. Anything that doesn't read as a version is
  * never at least it, and neither is a pre-release of that very release: the fix is said to be here only when it surely is. */
 export function versionAtLeast(running: string, fixedIn: string): boolean {
-  const have = VERSION.exec(running.trim()), want = VERSION.exec(fixedIn.trim());
+  const have = VERSION.exec(releaseOf(running)), want = VERSION.exec(releaseOf(fixedIn));
   if (!have || !want || want[4] !== undefined) return false;
   for (const part of [1, 2, 3]) {
     const a = Number(have[part]), b = Number(want[part]);

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRight, FileText, Folder, MessagesSquare, Users, X } from "lucide-react";
+import { ChevronRight, FileText, Folder, MessagesSquare, ShieldCheck, Users, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { closeRoomPanel } from "@/lib/room-panel";
 import { responderShortLabel } from "@/lib/room-responder";
+import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import type { LocaleKey } from "@/locales";
 import { useStore, type Bot, type Group } from "@/state/store";
 import { BotAvatar } from "../Avatar";
@@ -16,13 +17,15 @@ import { RoomMoreMenu } from "../RoomMoreMenu";
 import { RoomWorkingFolder, roomWorkingFolder } from "../RoomWorkingFolder";
 import { buttonCls, Card, ColRow, NavRow, PageHeader, roundButtonCls, rowCls, RowText } from "../bot-panel/rows";
 import { sidePanelCls } from "../bot-panel/side-panel";
+import { RoomApprovalLevel, roomApprovalLabel } from "./RoomApprovalLevel";
 import { ResponderPage } from "./ResponderPage";
 
-type RoomPage = "responder" | "folder";
+type RoomPage = "responder" | "folder" | "approval";
 
 const PAGES: Record<RoomPage, { title: LocaleKey; intro: LocaleKey }> = {
   responder: { title: "room.panel.whoResponds", intro: "room.panel.responder.intro" },
   folder: { title: "room.folder.title", intro: "room.folder.detail" },
+  approval: { title: "room.panel.approval", intro: "room.panel.approval.intro" },
 };
 
 function RoomHero({ group, members }: { group: Group; members: Bot[] }) {
@@ -127,6 +130,7 @@ export function RoomPanel({ group, overlay = false }: { group: Group; overlay?: 
     [group.memberIds, state.bots],
   );
   const folder = roomWorkingFolder(group);
+  const ownerOrAdmin = useOwnerOrAdmin();
   const closeMembers = useCallback(() => setMembersOpen(false), []);
 
   const openPage = (next: RoomPage) => {
@@ -207,6 +211,15 @@ export function RoomPanel({ group, overlay = false }: { group: Group; overlay?: 
                   tooltip={folder?.path}
                   onClick={() => openPage("folder")}
                 />
+                {ownerOrAdmin === true && !group.dm && (
+                  <NavRow
+                    data-panel-page="approval"
+                    icon={ShieldCheck}
+                    title={t("room.panel.approval")}
+                    value={roomApprovalLabel(group.approvalMode)}
+                    onClick={() => openPage("approval")}
+                  />
+                )}
                 <InstructionsRow group={group} />
                 <NavRow
                   ref={membersRowRef}
@@ -223,7 +236,7 @@ export function RoomPanel({ group, overlay = false }: { group: Group; overlay?: 
               <span id="room-panel-title" className="sr-only">{group.name}</span>
               <PageHeader back={group.name} title={t(PAGES[page].title)} intro={t(PAGES[page].intro)} onBack={back} />
               <div className="mt-4 flex flex-col gap-3">
-                {page === "responder" ? <ResponderPage group={group} members={members} /> : <RoomWorkingFolder group={group} heading={false} />}
+                {page === "responder" ? <ResponderPage group={group} members={members} /> : page === "folder" ? <RoomWorkingFolder group={group} heading={false} /> : <RoomApprovalLevel group={group} />}
               </div>
             </div>
           )}

@@ -72,9 +72,12 @@ export function roomTrustHash(roomDir: string): string {
   return hash.digest("hex");
 }
 
-/** A PATCH touching these room fields moves the folder or its confirmed configuration — admin-only, like resetAudience. */
-export function roomFolderFieldsTouched(body: { cwd?: unknown; projectTrust?: unknown }): boolean {
-  return body.cwd !== undefined || body.projectTrust !== undefined;
+/** A PATCH touching these room fields moves the folder or its confirmed configuration — admin-only, like resetAudience.
+ * A body that is not an object (null, an array, a bare string) touches nothing: updateChannel is the one that refuses it, with 400. */
+export function roomFolderFieldsTouched(body: unknown): boolean {
+  if (!body || typeof body !== "object") return false;
+  const patch = body as { cwd?: unknown; projectTrust?: unknown };
+  return patch.cwd !== undefined || patch.projectTrust !== undefined;
 }
 
 /** Only an admin may move a room's folder or confirm its configuration (index.ts updateChannel). */

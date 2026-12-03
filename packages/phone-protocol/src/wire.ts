@@ -848,7 +848,7 @@ export interface WireGroup {
   tasks?: GroupTask[];
   name: string;
   memberIds: string[];
-  defaultResponder: GroupDefaultResponder;
+  defaultResponder: GroupDefaultResponder; approvalMode?: ApprovalMode | null; /** The room's own approval level: every bot that answers in this topic runs at it. Null when the room carries none, so a client's shallow merge clears an earlier one. */
   /** The room's shared instructions. */
   bulletin: string;
   /** Short one-line description shown under the room name; distinct from

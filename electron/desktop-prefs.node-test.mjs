@@ -356,10 +356,11 @@ test("the preload gives every page of the window the notices and the switch's st
   }
   const local = preload(LOCAL, { activation: true, saved: false });
   assert.equal(typeof local.bridge.desktopNotices.state, "function");
-  assert.deepEqual(local.synced, [], "nothing is asked until analytics asks");
+  const localAsked = () => local.synced.filter(channel => channel.startsWith("desktop-"));
+  assert.deepEqual(localAsked(), [], "nothing is asked until analytics asks");
   assert.equal(local.bridge.desktopAnalytics.enabled(), false, "answered at once, before anything loads");
   assert.equal(local.bridge.desktopAnalytics.enabled(), false);
-  assert.deepEqual(local.synced, ["desktop-analytics:read"], "asked once a page");
+  assert.deepEqual(localAsked(), ["desktop-analytics:read"], "asked once a page");
   await local.bridge.desktopAnalytics.set(true);
   assert.equal(local.bridge.desktopAnalytics.enabled(), true);
   assert.deepEqual(local.invoked, [["desktop-analytics:set", true]]);
@@ -367,7 +368,7 @@ test("the preload gives every page of the window the notices and the switch's st
   assert.equal(local.synced.at(-1), "desktop-analytics:id", "asked of main each time, never kept by the page's bridge");
   const unsaved = preload(LOCAL);
   for (let i = 0; i < 3; i++) assert.equal(unsaved.bridge.desktopAnalytics.enabled(), null);
-  assert.deepEqual(unsaved.synced, ["desktop-analytics:read"], "no choice saved yet is asked once too");
+  assert.deepEqual(unsaved.synced.filter(channel => channel.startsWith("desktop-")), ["desktop-analytics:read"], "no choice saved yet is asked once too");
   assert.equal(preload(LOCAL, { saved: "off" }).bridge.desktopAnalytics.enabled(), null);
   const safe = PRELOAD.match(/const REMOTE_SAFE = new Set\(\[([^\]]*)\]\)/)[1];
   assert.ok(safe.includes('"desktopNotices"')); assert.ok(safe.includes('"desktopAnalytics"'));

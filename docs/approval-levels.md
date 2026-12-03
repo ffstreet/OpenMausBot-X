@@ -46,7 +46,8 @@ The floors stay:
 - **No level a person chose.** What a conversation without a level of its
   own opens starts at the bot's level as before, and so does what a routine
   run's conversation opens (it only copies its bot's level), a room job's
-  thread (a room keeps no level: room jobs open only from inside a room), a
+  thread (a room opens no thread of its own with a level; the room's own level,
+  when it has one, governs the turns inside it), a
   consultation's thread (`consult: true` acts on nothing), and a thread an
   external runtime's hand-off opens.
 - **Being confirmed.** A level change the desktop is still confirming never
@@ -169,6 +170,15 @@ permission request is not turned into another Allow/Deny card.
 A turn a webhook, a routine, or another bot started runs in the bot's level
 like any other turn. The decision log records that nobody was at the keyboard
 when such a turn asked.
+
+### A topic's own level
+
+A room can carry a level of its own: every bot that answers in that topic runs
+at it, whatever level each bot has for itself. Set it in the room's settings
+(Approval level) as Ask, Auto or Full access, or "Each bot's own level" to
+leave every bot as it was. A level the bot's engine cannot run answers at Ask
+instead, and a conversation moved into the room asks, unless the room carries
+a level. The resolver is `server/room-approval.ts`.
 
 ### Approvals relayed by another bot, a webhook or an outside page
 

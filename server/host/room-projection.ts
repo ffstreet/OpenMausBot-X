@@ -39,6 +39,7 @@ export function projectRoom(record: GroupRecord, deps: RoomProjectionDeps): Wire
     tasks: record.dm ? undefined : tasks,
     // Always present (null when cleared), so a client's shallow merge clears a stale value.
     description: record.description ?? null,
+    approvalMode: record.approvalMode ?? null,
     turnTimeoutMinutes: record.turnTimeoutMinutes ?? null,
     usage: usage ?? null,
     memberContext: deps.memberContext(group.threadId) ?? null,

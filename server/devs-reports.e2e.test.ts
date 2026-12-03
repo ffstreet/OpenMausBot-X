@@ -22,6 +22,7 @@ type Row = { id: string; role: string; kind: string; text?: string; tool?: { nam
 const team = { status: "received", fixedIn: null as string | null, notify: true };
 const questions: Array<{ body: { installId: string; ids: string[] }; signed: boolean }> = [];
 const VERSION = (JSON.parse(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf8")) as { version: string }).version;
+const FIXED_IN = VERSION.includes("-") ? "0.1.0" : VERSION;
 
 let endpoint: Server;
 const received: Report[] = [];
@@ -160,16 +161,16 @@ it("shows each report's status on the message that sent it, and once the team fi
   expect(questions.at(-1)!.body.ids.sort()).toEqual(["report-1", "report-2"]);
   expect(questions.at(-1)!.body.installId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
   expect(questions.every((question) => !question.signed)).toBe(true);
-  // The team marks both fixed in this very version.
-  Object.assign(team, { status: "fixed", fixedIn: VERSION });
-  const line = `notice: Fixed in ${VERSION}. Want to try again?`;
+  // The team marks both fixed in a release this server already runs.
+  Object.assign(team, { status: "fixed", fixedIn: FIXED_IN });
+  const line = `notice: Fixed in ${FIXED_IN}. Want to try again?`;
   await until(async () => (await rows()).filter((row) => row.kind === "activity" && row.tool?.name === line).length === 2, 20_000);
   expect((await rows()).filter((row) => row.role === "user" && row.bugReport).map((row) => row.bugReport))
-    .toEqual([{ id: "report-1", status: "fixed", fixedIn: VERSION, running: true }, { id: "report-2", status: "fixed", fixedIn: VERSION, running: true }]);
-  expect((await rows()).find((row) => row.tool?.name === line)!.bugReport).toEqual({ id: expect.stringMatching(/^report-[12]$/), status: "fixed", fixedIn: VERSION, running: true });
+    .toEqual([{ id: "report-1", status: "fixed", fixedIn: FIXED_IN, running: true }, { id: "report-2", status: "fixed", fixedIn: FIXED_IN, running: true }]);
+  expect((await rows()).find((row) => row.tool?.name === line)!.bugReport).toEqual({ id: expect.stringMatching(/^report-[12]$/), status: "fixed", fixedIn: FIXED_IN, running: true });
   // One notification for each, about Scout's chat.
   const notifications = (await api("GET", "/api/notifications")).body.notifications as Array<{ kind: string; botName: string; threadId: string; body: string }>;
-  expect(notifications.filter((entry) => entry.body === `Fixed in ${VERSION}. Want to try again?`).map(({ kind, botName, threadId }) => ({ kind, botName, threadId })))
+  expect(notifications.filter((entry) => entry.body === `Fixed in ${FIXED_IN}. Want to try again?`).map(({ kind, botName, threadId }) => ({ kind, botName, threadId })))
     .toEqual([{ kind: "notice", botName: "Scout", threadId: scout.threadId }, { kind: "notice", botName: "Scout", threadId: scout.threadId }]);
   // Never again: several more rounds pass, and no more questions are asked about reports told.
   const after = questions.length;

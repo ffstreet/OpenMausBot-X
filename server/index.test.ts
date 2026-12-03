@@ -8711,7 +8711,7 @@ describe("harness HTTP API", () => {
     for (const surface of ["box", "desktop", 42, true]) {
       const rejected = await api("PATCH", `/api/bots/${bot.id}/tasks/${bot.threadId}`, { surface });
       expect(rejected.status, String(surface)).toBe(400);
-      expect(rejected.body.error).toMatch(/surface must be cloud, vm, local, browser, or null/);
+      expect(rejected.body.error).toMatch(/surface must be cloud, vm, local, browser, remote, or null/);
     }
     const cleared = await api("PATCH", `/api/bots/${bot.id}/tasks/${bot.threadId}`, { surface: null });
     expect(cleared.status).toBe(200);

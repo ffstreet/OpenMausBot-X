@@ -169,6 +169,7 @@ export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chie
   name: string;
   memberIds: string[];
   defaultResponder: GroupDefaultResponder;
+  approvalMode?: ApprovalMode | null; /** The room's own approval level; null when the topic carries none. */
   bulletin: string;
   description?: string;
   unread: boolean;
@@ -621,7 +622,7 @@ export type Action =
   | {
       type: "patchGroup";
       groupId: string;
-      patch: Partial<Pick<Group, "name" | "bulletin" | "description" | "memberIds" | "defaultResponder" | "turnsPerMember" | "pinnedMessageId" | "section">>;
+      patch: Partial<Pick<Group, "name" | "bulletin" | "description" | "memberIds" | "defaultResponder" | "turnsPerMember" | "pinnedMessageId" | "section">> & { approvalMode?: Group["approvalMode"] };
     }
   | { type: "deleteGroup"; groupId: string }
   | { type: "newGroupTask"; groupId: string }
