@@ -1,5 +1,6 @@
 import { UNTITLED_TASK } from "./thread-title.ts";
 import type { GroupTask } from "../shared/wire.ts";
+import { RegistrySaveError } from "./registry-save.ts";
 import { settleRoomThreadClose } from "./room-thread-close.ts";
 import type { GroupRecord, GroupTaskPatch, Store } from "./store.ts";
 
@@ -60,12 +61,21 @@ export function refreshGroupUnread(group: GroupRecord): void {
 export function markGroupThreadUnreadAfterTurn(store: Pick<Store, "patchGroup" | "markGroupThreadUnread" | "groupTaskByThread" | "patchGroupTask">,
   groupId: string, threadId: string, busyBotId: string | null): void {
   store.patchGroup(groupId, { busyBotId });
-  store.markGroupThreadUnread(groupId, threadId, true);
-  settleRoomThreadClose(store, groupId, threadId);
+  saveRoomTurnEnd(() => store.markGroupThreadUnread(groupId, threadId, true));
+  saveRoomTurnEnd(() => settleRoomThreadClose(store, groupId, threadId));
+}
+
+function saveRoomTurnEnd(save: () => void): void {
+  try {
+    save();
+  } catch (error) {
+    if (!(error instanceof RegistrySaveError)) throw error;
+    console.warn("store: unable to save a room thread update at turn end", error);
+  }
 }
 
 export function applyGroupTaskPatch(task: GroupTask, patch: GroupTaskPatch): void {
-  if (patch.title !== undefined) task.title = patch.title.trim().slice(0, 80) || UNTITLED_TASK;
+  if (patch.title !== undefined) Object.assign(task, { title: patch.title.trim().slice(0, 80) || UNTITLED_TASK, titleMode: patch.titleMode ?? "manual" });
   if (patch.nextCwd !== undefined) task.nextCwd = patch.nextCwd;
   if (task.conversationMove) {
     if (patch.followRoomRules !== undefined) task.conversationMove.followRoomRules = patch.followRoomRules;

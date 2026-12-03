@@ -270,6 +270,21 @@ describe("groups.json save failures", () => {
     expect(room.unread).toBe(false);
   });
 
+  it("publishes a live speaker change without saving the room", () => {
+    const { store, room, changes } = roomWithTwoThreads();
+    const save = failNextGroupSave(store);
+    const speaker = room.memberIds[0]!;
+
+    store.patchGroup(room.id, { busyBotId: speaker });
+    expect(room).toMatchObject({ busyBotId: speaker, turnStartedAt: expect.any(Number) });
+    store.patchGroup(room.id, { busyBotId: null });
+
+    expect(save).not.toHaveBeenCalled();
+    expect(room.busyBotId).toBeNull();
+    expect(room.turnStartedAt).toBeUndefined();
+    expect(changes.mock.calls).toEqual([[{ type: "group", groupId: room.id }], [{ type: "group", groupId: room.id }]]);
+  });
+
   it("restores a direct chat's turn limit when it cannot be saved", () => {
     const store = new Store(selection);
     const chat = store.createGroup("", [store.createBot().id, store.createBot().id], true);

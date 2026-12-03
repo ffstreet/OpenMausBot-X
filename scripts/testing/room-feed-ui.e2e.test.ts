@@ -74,7 +74,7 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     const room = (await api("POST", "/api/groups", {
       memberIds: [info.botId, basil.id], name: "Launch room", setup: { bulletin: "", defaultResponder: { kind: "member", botId: info.botId } },
     })).group;
-    const lines = ["Plan the launch checklist", "Who has the logo files?", "Book the demo room"];
+    const lines = ["Plan the launch checklist", "Who has the logo files? Please send the full set of images for the desktop and mobile layouts.", "Book the demo room"];
     for (const [index, text] of lines.entries()) {
       const threadId = index === 0 ? room.threadId : (await api("POST", `/api/groups/${room.id}/tasks`, { activate: false })).task.threadId;
       await api("POST", `/api/groups/${room.id}/messages`, { text, threadId });
@@ -105,6 +105,29 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     await until(() => evaluate("document.querySelector('[data-thread-panel]').textContent.includes('Who has the logo files?')"), "the thread's lines in the panel");
     expect(await current()).toBe(room.threadId);
     await ui("screenshot", "--out", join(evidenceDir, "room-feed-thread.png"));
+
+    const messageMore = '[data-thread-panel] [data-look="message-user"] button[aria-haspopup="menu"]';
+    const checkMessageMenu = async (skin: "midnight" | "daylight", width = 1440) => {
+      await evaluate(`import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin(${JSON.stringify(skin)}); return true; })`);
+      await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(messageMore)}))`), "the message actions");
+      await browse("hover", '[data-thread-panel] [data-look="message-user"] [data-chat-bubble]');
+      await browse("click", messageMore);
+      const hitTest = await evaluate(`(() => {
+        const trigger = document.querySelector(${JSON.stringify(messageMore)});
+        const menu = document.getElementById(trigger.getAttribute('aria-controls'));
+        return [...menu.querySelectorAll('[role="menuitem"]')].map((item) => {
+          const box = item.getBoundingClientRect();
+          return item.contains(document.elementFromPoint(box.left + 4, box.top + box.height / 2));
+        });
+      })()`) as boolean[];
+      await ui("screenshot", "--out", join(evidenceDir, `room-thread-message-menu-${skin}-${width}.png`));
+      expect(hitTest.length).toBeGreaterThan(0);
+      expect(hitTest.every(Boolean), `${skin} message menu is clickable at its start edge at ${width}px`).toBe(true);
+      await browse("press", "Escape");
+      expect(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(messageMore)})`)).toBe(true);
+    };
+    await checkMessageMenu("midnight");
+    await checkMessageMenu("daylight");
 
     const revisitRoom = async () => {
       await evaluate(`document.querySelector('[data-sidebar-bot-row="${basil.id}"]').click(); true`);
@@ -233,6 +256,7 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
         layouts.push(layout);
         if (layout.inPlace) {
           expect(layout, JSON.stringify(layout)).toMatchObject({ feed: 0, back: true });
+          if (width === "800" && !withInbox) await checkMessageMenu("midnight", 800);
           await ui("screenshot", "--out", join(evidenceDir, `room-feed-thread-in-place-${width}${withInbox ? "-inbox" : ""}.png`));
           await evaluate("document.querySelector('[data-thread-back]').click(); true");
           await until(() => evaluate("Boolean(document.querySelector('[data-room-feed]')) && !document.querySelector('[data-thread-panel]')"), "back to the feed");

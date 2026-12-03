@@ -38,6 +38,7 @@ export function ComposerTurnControls({ threadId, messages, mayAct, showStop, sho
       type="button"
       onClick={onStop}
       aria-label={t("chat.stopTurn")}
+      data-composer-end="stop"
       data-composer-stop={compact ? (inSlot ? "slot" : "beside") : undefined}
       className={cn(
         "flex shrink-0 items-center justify-center rounded-full",

@@ -1,5 +1,7 @@
 import { Children, createContext, use, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, Copy, Ellipsis, Reply, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Ellipsis, Reply } from "lucide-react";
+import { CopyFeedbackIcon } from "./CopyFeedbackIcon";
 import { popoverClosesOnKey, usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
@@ -34,6 +36,25 @@ export const MESSAGE_ROW = "data-message-row";
 const INTERACTIVE = "a, button, input, textarea, select, summary, label, [role=button], [contenteditable=true]";
 const OWN_MENU_MEDIA = "img, video, audio";
 const LONG_PRESS_MS = 450;
+const MENU_VIEW_MARGIN = 8;
+const MENU_ANCHOR_GAP = 4;
+
+function menuDock(from: Element | null) {
+  return from?.closest("[data-glass-frame]")?.querySelector(".chat-column-dock")
+    ?? from?.closest('[data-look="chat"]')?.querySelector('[data-look="composer"]');
+}
+
+/** Pixel floor a downward menu must stay above: the closest composer dock, else the window. */
+export function menuViewFloor(from: Element | null, viewportHeight?: number): number {
+  const view = viewportHeight ?? (typeof window !== "undefined" ? window.innerHeight : 0);
+  const box = menuDock(from)?.getBoundingClientRect();
+  const floor = box && box.height > 0 ? Math.min(box.top, view) : view;
+  return floor - MENU_VIEW_MARGIN;
+}
+
+export function menuOpensAbove(downFrom: number, upFrom: number, height: number, floor: number, ceiling = MENU_VIEW_MARGIN): boolean {
+  return downFrom + height > floor && upFrom - height > ceiling;
+}
 
 function focusVisible(target: EventTarget | null): boolean {
   try {
@@ -73,10 +94,9 @@ export function MessageActions({
   const [hovered, setHovered] = useState(false);
   const [keyboardFocus, setKeyboardFocus] = useState(false);
   const [tapped, setTapped] = useState(false);
-  const [menuAbove, setMenuAbove] = useState(false);
-  const [menuFlipped, setMenuFlipped] = useState(false);
   const mirrored = side === "user";
   const streaming = use(StreamingReplyContext);
+  const menuShown = menuOpen && !streaming;
   const shown = !streaming && (forceOpen || menuOpen || hovered || keyboardFocus || tapped);
   // The buttons mount on the row's first hover, focus, tap or right-click; until then the "more" button is the way in.
   const [armed, setArmed] = useState(false);
@@ -174,47 +194,75 @@ export function MessageActions({
     rootRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
   }, [drawn]);
 
+  const insideMenuRef = useRef({
+    contains: (target: unknown) => target instanceof Node
+      && Boolean(rootRef.current?.contains(target) || menuRef.current?.contains(target)),
+  });
   usePopoverDismiss(tapped && !menuOpen, rowRef, () => setTapped(false));
-  usePopoverDismiss(menuOpen, rootRef, () => {
+  usePopoverDismiss(menuShown, insideMenuRef, () => {
     setMenuOpen(false);
-    if (rootRef.current?.contains(document.activeElement)) moreRef.current?.focus();
+    if (insideMenuRef.current.contains(document.activeElement)) moreRef.current?.focus({ preventScroll: true });
   });
 
   useLayoutEffect(() => {
-    if (!menuOpen) return;
+    if (!menuShown) return;
     const root = rootRef.current;
     const menuElement = menuRef.current;
     if (!root || !menuElement) return;
-    const composer = root.closest('[data-look="chat"]')?.querySelector('[data-look="composer"]');
+    const chat = root.closest('[data-look="chat"]');
+    const scroller = root.closest(".glass-scroller");
+    const composer = menuDock(root);
     const positionMenu = () => {
-      const menuBox = menuElement.getBoundingClientRect();
-      const rowBox = root.getBoundingClientRect();
-      const composerBox = composer?.getBoundingClientRect();
-      const viewport = window.visualViewport;
-      const viewportTop = viewport?.offsetTop ?? 0;
-      const viewportBottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
-      const bottom = composerBox?.height ? Math.min(viewportBottom, composerBox.top) : viewportBottom;
-      if (pointAt) {
-        const y = rowBox.top + pointAt.y;
-        const x = rowBox.left + pointAt.x;
-        setMenuAbove(y + menuBox.height > bottom - 8 && y - menuBox.height >= viewportTop + 8);
-        setMenuFlipped(x + menuBox.width > window.innerWidth - 8 && x - menuBox.width >= 8);
+      const row = root.getBoundingClientRect();
+      const trigger = moreRef.current?.getBoundingClientRect() ?? row;
+      const point = pointAt && { x: row.left + pointAt.x, y: row.top + pointAt.y };
+      const scrollBox = scroller?.getBoundingClientRect();
+      if (scrollBox && ((point?.y ?? trigger.bottom) <= scrollBox.top || (point?.y ?? trigger.top) >= scrollBox.bottom)) {
+        setMenuOpen(false);
         return;
       }
-      const more = moreRef.current?.getBoundingClientRect();
-      if (more) setMenuAbove(more.bottom + 4 + menuBox.height > bottom - 8 && more.top - 4 - menuBox.height >= viewportTop + 8);
+
+      const viewport = window.visualViewport;
+      const viewportTop = viewport?.offsetTop ?? 0;
+      const viewportLeft = viewport?.offsetLeft ?? 0;
+      const viewportBottom = viewportTop + (viewport?.height ?? window.innerHeight);
+      const viewportRight = viewportLeft + (viewport?.width ?? window.innerWidth);
+      const minTop = viewportTop + MENU_VIEW_MARGIN;
+      const maxBottom = viewportBottom - MENU_VIEW_MARGIN;
+      const minLeft = viewportLeft + MENU_VIEW_MARGIN;
+      const maxRight = viewportRight - MENU_VIEW_MARGIN;
+      menuElement.style.maxHeight = `${Math.max(0, maxBottom - minTop)}px`;
+      const { width, height } = menuElement.getBoundingClientRect();
+
+      const downFrom = point?.y ?? trigger.bottom + MENU_ANCHOR_GAP;
+      const upFrom = point?.y ?? trigger.top - MENU_ANCHOR_GAP;
+      const floor = menuViewFloor(root, viewportBottom);
+      const top = menuOpensAbove(downFrom, upFrom, height, floor, minTop) ? upFrom - height : downFrom;
+
       const rtl = getComputedStyle(root).direction === "rtl";
-      const fitsRight = rowBox.left + menuBox.width <= window.innerWidth - 8;
-      const fitsLeft = rowBox.right - menuBox.width >= 8;
-      const fitsStart = rtl ? fitsLeft : fitsRight;
-      const fitsEnd = rtl ? fitsRight : fitsLeft;
-      setMenuFlipped(mirrored ? !fitsEnd && fitsStart : !fitsStart && fitsEnd);
+      const toRight = point?.x ?? row.left;
+      const toLeft = (point?.x ?? row.right) - width;
+      const leftFirst = !point && mirrored !== rtl;
+      const preferred = leftFirst ? toLeft : toRight;
+      const alternate = leftFirst ? toRight : toLeft;
+      const chatBox = chat?.getBoundingClientRect();
+      const chatLeft = Math.max(minLeft, (chatBox?.left ?? viewportLeft) + MENU_VIEW_MARGIN);
+      const chatRight = Math.min(maxRight, (chatBox?.right ?? viewportRight) - MENU_VIEW_MARGIN);
+      const fitsChat = chatRight - chatLeft >= width;
+      const start = fitsChat ? chatLeft : minLeft;
+      const end = (fitsChat ? chatRight : maxRight) - width;
+      const left = (preferred < start || preferred > end) && alternate >= start && alternate <= end ? alternate : preferred;
+
+      menuElement.dir = rtl ? "rtl" : "ltr";
+      menuElement.style.left = `${Math.max(start, Math.min(left, end))}px`;
+      menuElement.style.top = `${Math.max(minTop, Math.min(top, maxBottom - height))}px`;
     };
     positionMenu();
     menuElement.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled)")?.focus({ preventScroll: true });
     const observer = new ResizeObserver(positionMenu);
     observer.observe(menuElement);
     if (composer) observer.observe(composer);
+    if (chat) observer.observe(chat);
     window.addEventListener("resize", positionMenu);
     window.addEventListener("scroll", positionMenu, true);
     window.visualViewport?.addEventListener("resize", positionMenu);
@@ -226,14 +274,17 @@ export function MessageActions({
       window.visualViewport?.removeEventListener("resize", positionMenu);
       window.visualViewport?.removeEventListener("scroll", positionMenu);
     };
-  }, [menuOpen, mirrored, pointAt]);
+  }, [menuShown, mirrored, pointAt]);
 
   const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
     const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)") ?? [])];
     const index = items.indexOf(document.activeElement as HTMLButtonElement);
     const next = event.key === "ArrowDown" ? index + 1 : event.key === "ArrowUp" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : null;
     if (next === null || !items.length) {
-      if (event.key === "Tab") setMenuOpen(false);
+      if (event.key === "Tab") {
+        moreRef.current?.focus({ preventScroll: true });
+        setMenuOpen(false);
+      }
       return;
     }
     event.preventDefault();
@@ -277,19 +328,14 @@ export function MessageActions({
           {drawn && <Ellipsis {...ACTION_ICON} aria-hidden="true" />}
         </button>
       )}
-      {menuOpen && (
+      {menuShown && createPortal(
         <div
           ref={menuRef}
           id={menuId}
           role="menu" data-look="menu"
           aria-label={t("chat.messageActions")}
           onKeyDown={moveFocus}
-          style={pointAt ? { left: pointAt.x, top: pointAt.y, translate: `${menuFlipped ? "-100%" : "0"} ${menuAbove ? "-100%" : "0"}` } : undefined}
-          className={cn(
-            "absolute z-40 min-w-52 max-w-[calc(100vw-2rem)] overflow-hidden", MENU_SHEET,
-            !pointAt && (menuAbove ? "bottom-full mb-1" : "top-full mt-1"),
-            !pointAt && (mirrored !== menuFlipped ? "end-0" : "start-0"),
-          )}
+          className={cn("fixed z-50 w-max min-w-52 max-w-[calc(100vw-2rem)] overflow-y-auto", MENU_SHEET)}
         >
           {menu.map((item) => (
             <button
@@ -309,7 +355,8 @@ export function MessageActions({
               <span className="min-w-0 flex-1 truncate">{item.label}</span>
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
@@ -337,7 +384,7 @@ export function CopyButton({ text, className }: { text: string; className?: stri
         className,
       )}
     >
-      {state === "copied" ? <Check {...ACTION_ICON} className="text-success" /> : state === "failed" ? <X {...ACTION_ICON} className="text-danger" /> : <Copy {...ACTION_ICON} />}
+      <CopyFeedbackIcon state={state} {...ACTION_ICON} />
     </button>
   );
 }

@@ -17,6 +17,27 @@ describe("independent bot task state", () => {
   // The shared Vitest setup gives this file its own disposable home.
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
+  it("keeps a bot's room turns per room thread, so ending one leaves the others running", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({}, { seedMessages: false });
+    store.setRoomActivity(bot.id, "room-a", "working");
+    store.setRoomActivity(bot.id, "room-b", "working");
+    expect(store.roomActivity(bot.id, "room-a")).toBe("working");
+    expect(store.roomActivity(bot.id, "room-b")).toBe("working");
+    expect(store.roomActivity(bot.id, "room-c")).toBeUndefined();
+    store.setRoomActivity(bot.id, "room-a", "idle");
+    expect(bot).toMatchObject({ activity: "working", busy: true });
+    expect(store.roomActivity(bot.id, "room-a")).toBeUndefined();
+    store.setRoomActivity(bot.id, "room-b", "waiting-on-you");
+    expect(store.roomActivity(bot.id, "room-b")).toBe("waiting-on-you");
+    expect(bot).toMatchObject({ activity: "waiting-on-you", busy: true });
+    store.setTaskActivity(bot.id, bot.threadId, "working");
+    store.setRoomActivity(bot.id, "room-b", "idle");
+    expect(bot).toMatchObject({ activity: "working", busy: true });
+    store.setTaskActivity(bot.id, bot.threadId, "idle");
+    expect(bot).toMatchObject({ activity: "idle", busy: false });
+  });
+
   it("applies an explicit bot-wide approval mode without changing history or provider choices", () => {
     const store = new Store(selection);
     const bot = store.createBot({}, { seedMessages: false });

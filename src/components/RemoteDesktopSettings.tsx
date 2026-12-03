@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { t } from "@/lib/i18n";
 import { en, type LocaleKey } from "@/locales";
 import { api } from "@/state/store";
@@ -65,6 +65,8 @@ const inputClass = "w-full rounded-lg border border-hairline bg-panel px-3 py-2 
 const buttonClass = "rounded-lg bg-control px-3 py-1.5 font-medium text-ink hover:bg-raised disabled:opacity-50";
 
 export function RemoteDesktopSettings() {
+  const protocolId = useId();
+  const authId = useId();
   const [desktops, setDesktops] = useState<RemoteDesktopSummary[]>([]);
   const [editor, setEditor] = useState<{ id?: string; draft: Draft }>();
   const [pending, setPending] = useState(false);
@@ -156,9 +158,9 @@ export function RemoteDesktopSettings() {
       {editor && draft ? <form className="grid gap-3" autoComplete="off" onSubmit={event => { event.preventDefault(); void save(); }}>
         <fieldset className="grid gap-3" disabled={pending}>
           {field("name", t("remoteDesktop.name"), { required: true })}
-          <label className="grid gap-1">
-            {t("remoteDesktop.protocol")}
-            <Select className="w-full" value={draft.kind} onChange={event => {
+          <div className="grid gap-1">
+            <label htmlFor={protocolId}>{t("remoteDesktop.protocol")}</label>
+            <Select id={protocolId} className="w-full" value={draft.kind} onChange={event => {
               const kind = event.target.value as Draft["kind"];
               setEditor({ id: editor.id, draft: { ...draftOf(), name: draft.name, kind } });
             }}>
@@ -166,10 +168,10 @@ export function RemoteDesktopSettings() {
               <option value="vnc-ssh">{t("remoteDesktop.vncSsh")}</option>
               <option value="cua">{t("remoteDesktop.macSsh")}</option>
             </Select>
-          </label>
-          {draft.kind === "cua" && <label className="grid gap-1">
-            {tr("auth")}
-            <Select className="w-full" value={draft.auth} onChange={event => {
+          </div>
+          {draft.kind === "cua" && <div className="grid gap-1">
+            <label htmlFor={authId}>{tr("auth")}</label>
+            <Select id={authId} className="w-full" value={draft.auth} onChange={event => {
               const auth = event.target.value as Auth;
               setEditor({ ...editor, draft: { ...draft, auth, username: "", password: "", privateKey: "", hostKey: "", autoUnlock: false } });
             }}>
@@ -177,7 +179,7 @@ export function RemoteDesktopSettings() {
               <option value="password">{tr("authPassword")}</option>
               <option value="key">{tr("authKey")}</option>
             </Select>
-          </label>}
+          </div>}
           {field("host", t(draft.kind === "vnc-ssh" ? "remoteDesktop.sshHost"
             : draft.kind === "cua" && draft.auth === "alias" ? "remoteDesktop.sshAlias" : "remoteDesktop.host"), { required: true })}
           {draft.kind === "vnc-ssh" ? <>

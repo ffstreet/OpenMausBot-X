@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { remoteScreenshotSource } from "@/lib/remote-desktop";
@@ -30,9 +30,11 @@ export function RemoteDesktopPicker({ desktops, label, id, disabled, fallback, o
   fallback: string;
   onSelect(id: string): void;
 }) {
-  return <label className="grid gap-1 text-[12px] text-ink-secondary">
-    {label}
+  const pickerId = useId();
+  return <div className="grid gap-1 text-[12px] text-ink-secondary">
+    <label htmlFor={pickerId}>{label}</label>
     <Select
+      id={pickerId}
       className="w-full"
       disabled={disabled}
       value={id ?? ""}
@@ -42,7 +44,7 @@ export function RemoteDesktopPicker({ desktops, label, id, disabled, fallback, o
       {id && !desktops.some(desktop => desktop.id === id) && <option value={id} disabled>{t("remoteDesktop.missing")}</option>}
       {desktops.map(desktop => <option value={desktop.id} key={desktop.id}>{remoteDesktopName(desktop)}</option>)}
     </Select>
-  </label>;
+  </div>;
 }
 
 export function RemoteDesktopPreview({ url, name, active, busy }: {

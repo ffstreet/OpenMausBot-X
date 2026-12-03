@@ -44,6 +44,7 @@ import { conversationLanguage } from "../server-lines.ts";
 import { bulkDeleteThreadIds, outsideClosedScope, type BulkDeleteRefusal } from "./bulk-delete.ts";
 import { FORK_BUSY, FORK_NO_TEXT, parseForkRequest } from "./fork-request.ts";
 import { validateConversationCwd } from "../bot-cwd.ts";
+import { roomFolderFieldsTouched, requireFolderAdmin, roomHarnessFiles, roomSessionIsAdmin, roomTrustState } from "../room-trust.ts";
 import { roomExecutionSettings } from "../host/room-execution.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { sawThread } from "../thread-presence.ts";
@@ -310,8 +311,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       const parsedLimit = limiting ? parseConversationTurnTimeout(body.turnTimeoutMinutes) : null;
       if (parsedLimit && !parsedLimit.ok) return json(res, 400, { error: parsedLimit.error });
-      // Echoing the current title is not a rename: newer clients send it so an older server keeps the title.
-      const titleChange = renaming && body.title !== existing.title;
+      // Older clients echo the title with a pin or unpin request.
+      const titleChange = renaming && (!pinning || body.title !== existing.title);
       const notYours = titleChange ? cloudThreadRefusal(auth, m[2]) : null;
       if (notYours) return json(res, 403, { error: notYours });
       if (titleChange && groupThreadIsWorking(group.id, m[2])) {
@@ -347,6 +348,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         const field = clientGroupPatchViolation(body);
         if (field) return json(res, 403, { error: `forbidden: this session may rename or mark a room, not change "${field}" (needs the admin scope)` });
       }
+      const roomAdmin = roomSessionIsAdmin(auth);
       const renamed = store.group(m[1]);
       if (renamed && body && typeof body === "object" &&
         ((body.name !== undefined && body.name !== renamed.name) || (body.bulletin !== undefined && body.bulletin !== (renamed.bulletin ?? "")))) {
@@ -355,11 +357,16 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       if (deps.personMarkRoom && auth.kind === "session" && renamed && typeof body?.unread === "boolean") {
         const { unread, ...shared } = body;
-        const group = Object.keys(shared).length ? updateChannel(m[1], shared) : renamed;
+        if (roomFolderFieldsTouched(body)) requireFolderAdmin(roomAdmin);
+      const group = Object.keys(shared).length ? updateChannel(m[1], shared) : renamed;
         return json(res, 200, { group: deps.personMarkRoom(auth, group, unread) ?? own(publicGroupState(group)) } satisfies RoomUpdateResponse);
       }
+      if (roomFolderFieldsTouched(body)) requireFolderAdmin(roomAdmin);
       const group = updateChannel(m[1], body);
-      return json(res, 200, { group: own(publicGroupState(group)) } satisfies RoomUpdateResponse);
+      const harness = body.cwd !== undefined && group.cwd
+        ? { files: roomHarnessFiles(group.cwd), state: roomTrustState(group.cwd, group.projectTrust).state }
+        : undefined;
+      return json(res, 200, { group: own(publicGroupState(group)), ...(harness ? { harness } : {}) });
     }
     m = path.match(/^\/api\/groups\/([\w-]+)\/read$/);
     if (m && method === "POST") {

@@ -128,7 +128,8 @@ export interface SendTurnInput {
   /** Drivers namespace process-level resources (broker socket, CLI session) by botId too: threadIds may coincide across bots. */
   botId?: string;
   text: string;
-  /** The recall block the harness put in front of `text`; it informs this turn only, so a replay can leave it out. */
+  /** The recall block the harness put in front of `text`, for this turn. A transcript engine replays it as sent, so each
+   * later request starts with this one and the provider's prompt cache keeps matching. */
   recalled?: string;
   /** Reasserted every turn so a resumed native session cannot keep a stale, more permissive mode. */
   approvalMode?: ApprovalMode;
@@ -232,6 +233,9 @@ export interface SendTurnInput {
   /** The bot's own Claude Code settings: `.claude/settings.json` in its working folder, else in its own folder. A Claude
    * turn in any other folder takes their hooks, plugins, permission rules and env. */
   botSettingsFile?: string;
+  /** The turn's folder is a room folder whose project configuration no admin has confirmed (room-trust.ts): the
+   * driver loads none of the folder's harness files itself — no `.mcp.json` servers, and hooks stay off. */
+  projectConfigUntrusted?: boolean;
   /** Per-call ceiling (ms) for this turn's MCP tools; absent is the driver's default (10 min). */
   mcpCallTimeoutMs?: number;
   /** Times an API-model turn that answers after a failed tool call is sent back to re-run it (`loopGuard.correctiveRounds`); never after a denial. */
@@ -607,6 +611,8 @@ export interface TextGenerationUsage {
 
 export interface TextGenerationOptions {
   signal?: AbortSignal;
+  /** Optional conversation thread identifier for one-shot calls tied to a thread (e.g. compaction summaries). */
+  threadId?: string;
   onUsage?: (usage: TextGenerationUsage) => void;
   /** One of this instance's models instead of the driver's quick-call choice: the helper model setting, and the setup
    * card's quick model (side-jobs.ts). */
@@ -615,6 +621,10 @@ export interface TextGenerationOptions {
   checkModel?: (model: string) => void;
   /** How long the caller will wait; drivers with their own process timer use it instead of their default. */
   timeoutMs?: number;
+  /** Output token budget, including reasoning where the provider counts it. */
+  maxOutputTokens?: number;
+  /** Return final answer text only. Empty final content is allowed. */
+  finalTextOnly?: boolean;
   /** For a bot's own engine whose driver picks a small model of its own. */
   fallback?: SmallModelFallback;
 }
