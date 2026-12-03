@@ -1,0 +1,10 @@
+ M docs/custom-mcp-servers.md
+ M server/contracts.ts
+ M server/drivers/claude.ts
+ M server/host/skills-library.ts
+ M server/index.ts
+ M server/routes/channels.ts
+ M server/store.ts
+ M src/components/Composer.tsx
+ M src/lib/use-slash-skills.ts
+?? patches/room-skills/last-failure.txt
