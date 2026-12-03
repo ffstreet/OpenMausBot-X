@@ -1,0 +1,48 @@
+# Temporary verification lane for the test-drift-x branch (deleted before its PR is reviewed): the files this branch
+# changed, beside the source guards, the locale check, lint and the typecheck a PR's preflight runs over them.
+name: test-drift-verify
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-drift-verify
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: the eight files and their neighbours
+        run: pnpm exec vitest run src/lib/i18n.test.ts src/components/ChatView.rows.test.ts src/components/ChatView.automation.test.ts src/components/GroupView.message-actions.test.ts src/components/Composer.simple.test.ts server/windows-hide.test.ts server/thread-capacity-api.test.ts server/devs-reports.e2e.test.ts shared/devs-report-status.test.ts server/devs-report-send.test.ts server/host/devs-reports.test.ts src/components/MessageActions.toggle.test.ts src/components/MessageActions.idle.dom.test.ts server/room-parallel-threads.e2e.test.ts src/components/Composer.advanced.test.ts
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: source guards
+        run: pnpm exec vitest run src/locales/ scripts/testing/file-size-ratchet.test.ts scripts/testing/index-route-ratchet.test.ts scripts/testing/store-read-ratchet.test.ts scripts/testing/tighten-ratchets.test.ts scripts/testing/comment-history.test.ts scripts/testing/lazy-server-modules.test.ts scripts/testing/duration-sequencer.test.ts scripts/testing/host-e2e.test.ts scripts/testing/ci-retry-list.test.ts src/lib/copy-text.guard.test.ts src/components/Select.guard.test.ts
+      - run: pnpm i18n:check
+      - run: pnpm lint
+      - run: pnpm typecheck
