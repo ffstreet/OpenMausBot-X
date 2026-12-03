@@ -492,18 +492,24 @@ try {
   rmSync(extracted, { recursive: true, force: true });
 }
 
+// An RPM's Version cannot hold the "-x<N>" suffix of an OpenMausBot-X build: the builder moves it into Release (0.1.192-x1
+// is built as Version 0.1.192, Release x1). The release is checked for it, so the suffix is never dropped unseen.
+const appVersion = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version;
+const forkBuild = /^(\d+\.\d+\.\d+)-(x\d+)$/.exec(appVersion);
 const rpmFields = execFileSync(
   "rpm",
-  ["-qp", "--queryformat", "Name: %{NAME}\nArch: %{ARCH}\nVersion: %{VERSION}\n", rpm],
+  ["-qp", "--queryformat", "Name: %{NAME}\nArch: %{ARCH}\nVersion: %{VERSION}\nRelease: %{RELEASE}\n", rpm],
   { encoding: "utf8" },
 );
 for (const expected of [
   "Name: openmausbot",
   "Arch: x86_64",
-  `Version: ${JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version}`,
+  `Version: ${forkBuild ? forkBuild[1] : appVersion}`,
 ]) {
   if (!rpmFields.includes(expected)) fail(`RPM metadata is missing ${JSON.stringify(expected)}`);
 }
+const rpmRelease = /^Release: (.*)$/m.exec(rpmFields)?.[1] ?? "";
+if (forkBuild && !rpmRelease.includes(forkBuild[2])) fail(`RPM release is missing the fork build ${JSON.stringify(forkBuild[2])}: ${JSON.stringify(rpmRelease)}`);
 // rpm runs these as %post and %postun; without them the Chromium sandbox
 // stays unprivileged and an upgrade would drop the browser policy.
 const rpmScripts = new Map(
