@@ -146,6 +146,13 @@ describe("room folder patch gates", () => {
     expect(roomFolderFieldsTouched({ projectTrust: { confirmed: true } })).toBe(true);
   });
 
+  it("a body that is not an object touches nothing: updateChannel is the one that refuses it, with 400", () => {
+    expect(roomFolderFieldsTouched(null)).toBe(false);
+    expect(roomFolderFieldsTouched(undefined)).toBe(false);
+    expect(roomFolderFieldsTouched([])).toBe(false);
+    expect(roomFolderFieldsTouched("null")).toBe(false);
+  });
+
   it("rejects a non-admin with 403 and lets an admin through", () => {
     let thrown: unknown;
     try { requireFolderAdmin(false); } catch (error) { thrown = error; }
