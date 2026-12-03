@@ -28,3 +28,42 @@ export function useSlashSkills(botId: string | undefined, threadId: string, acti
   }, [botId, threadId, active]);
   return active && skills && skills.botId === botId ? skills.list : [];
 }
+
+interface RoomSkillsResponse {
+  skills?: Array<{ name?: unknown; description?: unknown; origin?: unknown; source?: unknown; roomWins?: unknown; unavailableReason?: unknown }>;
+}
+
+const ORIGIN_TAG: Record<string, string> = {
+  room: "room folder",
+  private: "bot's own",
+  library: "library",
+  imported: "this computer",
+  native: "this computer",
+};
+
+/** One `/` entry per room skill; its description names where the winning copy comes from, or why no engine can run it. */
+export function roomSlashSkills(body: RoomSkillsResponse | null | undefined): SlashSkill[] {
+  return (body?.skills ?? []).flatMap((skill) => {
+    if (typeof skill.name !== "string") return [];
+    const tag = typeof skill.unavailableReason === "string" && skill.unavailableReason
+      ? `unavailable — ${skill.unavailableReason}`
+      : typeof skill.origin === "string" ? ORIGIN_TAG[skill.origin] ?? "" : "";
+    return [{ name: skill.name, description: [typeof skill.description === "string" ? skill.description : "", tag].filter(Boolean).join(" — ") }];
+  });
+}
+
+export function useRoomSlashSkills(groupId: string | undefined, threadId: string, active: boolean): SlashSkill[] {
+  const [skills, setSkills] = useState<{ groupId: string; list: SlashSkill[] } | null>(null);
+  useEffect(() => {
+    if (!groupId || !active) return;
+    let cancelled = false;
+    api(`/api/rooms/${groupId}/skills?threadId=${encodeURIComponent(threadId)}`)
+      .then((body) => { if (!cancelled) setSkills({ groupId, list: roomSlashSkills(body as RoomSkillsResponse) }); })
+      .catch(() => { if (!cancelled) setSkills({ groupId, list: [] }); });
+    return () => {
+      cancelled = true;
+      setSkills(null);
+    };
+  }, [groupId, threadId, active]);
+  return active && skills && skills.groupId === groupId ? skills.list : [];
+}

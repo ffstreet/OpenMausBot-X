@@ -72,6 +72,21 @@ export function roomTrustHash(roomDir: string): string {
   return hash.digest("hex");
 }
 
+/** A PATCH touching these room fields moves the folder or its confirmed configuration — admin-only, like resetAudience. */
+export function roomFolderFieldsTouched(body: { cwd?: unknown; projectTrust?: unknown }): boolean {
+  return body.cwd !== undefined || body.projectTrust !== undefined;
+}
+
+/** Only an admin may move a room's folder or confirm its configuration (index.ts updateChannel). */
+export function requireFolderAdmin(admin: boolean): void {
+  if (!admin) throw Object.assign(new Error("changing a room's working folder or its project-configuration confirmation requires an admin"), { status: 403 });
+}
+
+/** A loopback call (the app itself) or a session carrying the admin scope counts as the room's admin. */
+export function roomSessionIsAdmin(auth: { kind?: string; scopes?: readonly string[] }): boolean {
+  return auth.kind === "loopback" || (auth.scopes?.includes("admin") ?? false);
+}
+
 export type RoomTrustState =
   | { state: "clean"; hash: string }
   | { state: "unconfirmed"; files: string[]; hash: string }

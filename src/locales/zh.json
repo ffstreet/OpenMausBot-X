@@ -3124,6 +3124,7 @@
   "chat.run.steps": "{count} 步 · {tools}",
   "chat.run.showSteps": "显示每一步",
   "chat.run.more": "另外 {count} 个",
+  "composer.command.skillsDesc": "列出本群技能、同名时生效的副本来源，以及哪些引擎能运行",
   "composer.command.goalDesc": "让团队一直工作到目标完成",
   "composer.command.goalBotDesc": "让这个机器人一直工作到目标完成",
   "composer.command.learnDesc": "从这段对话草拟一份可重复使用的技能",
