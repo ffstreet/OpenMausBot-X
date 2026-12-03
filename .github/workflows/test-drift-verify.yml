@@ -3,7 +3,9 @@
 name: test-drift-verify
 
 on:
-  workflow_dispatch:
+  # A push, not workflow_dispatch: GitHub dispatches a workflow by file name only when it is on the default branch.
+  push:
+    branches: [test-drift-x]
 
 permissions:
   contents: read
