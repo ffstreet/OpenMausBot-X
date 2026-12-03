@@ -178,7 +178,8 @@ at it, whatever level each bot has for itself. Set it in the room's settings
 (Approval level) as Ask, Auto or Full access, or "Each bot's own level" to
 leave every bot as it was. A level the bot's engine cannot run answers at Ask
 instead, and a conversation moved into the room asks, unless the room carries
-a level. The resolver is `server/room-approval.ts`.
+a level. A turn a guest drives from outside (a linked channel) still runs at its
+capped level, whatever the room carries. The resolver is `server/room-approval.ts`.
 
 ### Approvals relayed by another bot, a webhook or an outside page
 

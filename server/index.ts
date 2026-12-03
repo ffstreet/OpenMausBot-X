@@ -3076,7 +3076,7 @@ const liveApprovalMode = createLiveApprovalMode({ store, turnLevel: approvalMode
 function roomTurnApprovalMode(bot: BotRecord, threadId: string, orchestration?: GroupTurnOrchestration): ApprovalMode {
   const handoff = orchestration?.roomHandoffId ? coordinator.node(orchestration.roomHandoffId) : undefined;
   const own = delegatedLevel.roomTurn(bot, threadId, handoff?.parentId ? coordinator.node(handoff.parentId) : undefined);
-  return roomApprovalMode(store.groupByThread(threadId), threadId, own, (level) => supportsApprovalMode(bot.modelSelection, level));
+  return roomApprovalMode(store.groupByThread(threadId), threadId, own, (level) => supportsApprovalMode(bot.modelSelection, level), cloudGuestDriven(threadId));
 }
 
 /** Custom transitions never go over loopback HTTP (a bot's shell could curl it); only Electron's private utility-process channel delivers them. */

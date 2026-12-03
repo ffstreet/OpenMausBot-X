@@ -28,4 +28,8 @@ describe("a room's own approval level", () => {
     expect(isRoomApprovalMode("custom")).toBe(false);
     expect(isRoomApprovalMode(null)).toBe(false);
   });
+  it("keeps the capped level of a turn a guest drives from outside, whatever the room carries", () => {
+    expect(roomApprovalMode({ approvalMode: "full" }, "t1", "ask", undefined, true)).toBe("ask");
+    expect(roomApprovalMode({ approvalMode: "full" }, "t1", "ask", undefined, false)).toBe("full");
+  });
 });
