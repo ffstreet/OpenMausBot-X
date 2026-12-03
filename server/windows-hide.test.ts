@@ -107,6 +107,8 @@ const ALLOWED: Array<{ file: string; match?: string; why: string }> = [
   { file: "electron/build-speech-helper.mjs", match: '"codesign"', why: "macOS build tool, not shipped runtime" },
   { file: "electron/cloud-sync-mark.mjs", match: "/usr/bin/xattr", why: "macOS quarantine mark; the win32 branch writes Zone.Identifier without a child" },
   { file: "electron/cua.mjs", match: 'execFileAsync("/usr/bin/open"', why: "darwin-gated standalone driver attach (returns null off darwin)" },
+  { file: "electron/fork-downloads.mjs", match: 'exec("/usr/bin/xattr"', why: "macOS quarantine mark of a downloaded fork update; xattr exists on macOS only" },
+  { file: "electron/macos-desktop.mjs", match: 'spawn(binary, ["serve"]', why: "macOS 12 desktop companion starts the app's own server binary; cua.mjs starts it on darwin only" },
   { file: "electron/shell-path.mjs", match: 'execFile(shell, ["-l", "-i", "-c"', why: "POSIX login-shell PATH probe; commandPath returns env.PATH on win32" },
   { file: "electron/speech.mjs", match: "/usr/bin/mkfifo", why: "macOS speech lifeline fifo" },
   { file: "electron/speech.mjs", match: "/usr/bin/open", why: "macOS helper launch; the Windows path sets windowsHide" },

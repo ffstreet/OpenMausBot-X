@@ -425,17 +425,19 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       await dump(botId);
       await expect.poll(roomWorking, { timeout: 15_000 }).toBe(true);
 
-      expect((await send(botId, first, "FIRST_TASK")).body.queued).toBeUndefined();
-      await dump(first);
-      // The one slot is taken, so the next task thread queues for capacity, not for the room.
+      // OpenMausBot-X shares the per-bot limit between private and room threads (room-parallel-threads.e2e.test.ts), so
+      // with one slot the room turn holds it and the first task thread queues for capacity as well. Upstream counts a
+      // room turn outside the limit, so there the first task starts at once. What holds in both is the order.
+      expect((await send(botId, first, "FIRST_TASK")).body).toMatchObject({ queued: true, reason: "capacity", threadId: first });
       const queued = await send(botId, second, "QUEUED_TASK");
       expect(queued.body).toMatchObject({ queued: true, reason: "capacity", threadId: second });
-
+      finish(botId);
+      // The slot frees: the message queued first starts now, and the newer one keeps waiting for it.
+      expect(JSON.stringify((await dump(first)).prompt)).toContain("FIRST_TASK");
+      expect(await busyThreads(botId)).toEqual([first]);
       finish(first);
-      // The slot frees while the room turn still runs: the queued message starts now, not after the room.
       expect(JSON.stringify((await dump(second)).prompt)).toContain("QUEUED_TASK");
       expect(await busyThreads(botId)).toEqual([second]);
-      expect(await roomWorking()).toBe(true);
       finish(second);
       await expect.poll(async () => (await busyThreads(botId)).length, { timeout: 15_000 }).toBe(0);
     } finally {
