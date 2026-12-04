@@ -46,7 +46,6 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
     input.scrollTop = scrollTop;
     sync();
   }, [inputRef, sync]);
-  useLayoutEffect(resize, [props.value, props.className, resize]);
   const ghostShown = Boolean(ghost);
   useLayoutEffect(sync, [ghostShown, sync]);
   useLayoutEffect(() => {
@@ -73,14 +72,16 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
       </a>
     </> }];
   }) : [];
-  return <div data-composing={composing || undefined} data-skill-links={inlineLinks.length > 0 || undefined} data-ghost={ghostShown ? "" : undefined} className={cn("mention-editor relative min-w-0 flex-1 self-center", wrapperClassName)}>
+  const hasSkillLinks = inlineLinks.length > 0;
+  useLayoutEffect(resize, [hasSkillLinks, props.value, props.className, resize]);
+  return <div data-composing={composing || undefined} data-skill-links={hasSkillLinks || undefined} data-ghost={ghostShown ? "" : undefined} className={cn("mention-editor relative min-w-0 flex-1 self-center", wrapperClassName)}>
     {ghostShown ? <div ref={ghostRef} dir={props.dir} className="mention-editor-ghost pointer-events-none absolute inset-0 overflow-hidden">{ghost}</div> : null}
     <textarea {...props} ref={inputRef}
       onCompositionStart={(event) => { setComposing(true); props.onCompositionStart?.(event); }}
       onCompositionEnd={(event) => { setComposing(false); props.onCompositionEnd?.(event); }}
       onBlur={(event) => { setComposing(false); props.onBlur?.(event); }}
       onScroll={(event) => { sync(); props.onScroll?.(event); }} />
-    <div ref={mirrorRef} dir={props.dir} aria-hidden={inlineLinks.length ? undefined : true} className={cn("mention-editor-mirror pointer-events-none absolute inset-0 overflow-hidden", inlineLinks.length > 0 && "z-[1]")}>
+    <div ref={mirrorRef} dir={props.dir} aria-hidden={hasSkillLinks ? undefined : true} className={cn("mention-editor-mirror pointer-events-none absolute inset-0 overflow-hidden", hasSkillLinks && "z-[1]")}>
       <MentionText text={text} peers={peers} everyone={everyone} inlineLinks={inlineLinks} />{"\n"}
     </div>
   </div>;

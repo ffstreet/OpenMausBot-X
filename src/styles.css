@@ -72,6 +72,9 @@
   color: transparent;
   caret-color: var(--color-ink);
 }
+.mention-editor[data-skill-links] textarea {
+  padding-inline: 0.625rem;
+}
 .mention-editor[data-composing] .mention-editor-mirror {
   visibility: hidden;
 }
