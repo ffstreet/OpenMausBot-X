@@ -190,6 +190,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (!fork) return json(res, 400, { error: "Provide a string messageId or set latest to true" });
       const notYours = cloudThreadRefusal(auth, m[2]);
       if (notYours) return json(res, 403, { error: notYours });
+      if (!existing || (deps.threadShown && !deps.threadShown(auth, m[2]))) return json(res, 404, { error: "no such channel task" });
       if (store.groupTopicPause(group.id, m[2]) === "deleted") return json(res, 409, { error: "This conversation is read-only." });
       if (groupThreadIsWorking(group.id, m[2])) return json(res, 409, FORK_BUSY);
       const task = store.forkGroupTask(group.id, m[2], fork.messageId);
