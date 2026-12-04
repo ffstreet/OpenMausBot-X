@@ -48,6 +48,7 @@ import { roomFolderFieldsTouched, requireFolderAdmin, roomHarnessFiles, roomSess
 import { roomExecutionSettings } from "../host/room-execution.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { sawThread } from "../thread-presence.ts";
+import { noteTypedSend } from "../typed-sends.ts";
 import { readThreadNotifications, type NotificationListed } from "./notifications.ts";
 
 export type MessagePage = { messages: Array<Message | Record<string, unknown>>; hasMore?: boolean; activeLeafId: string | null };
@@ -506,6 +507,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (mentions === null) return json(res, 400, { error: "mentions must be a list of up to 20 bot ids" });
       const threadId = body.threadId ?? group.threadId;
       const trigger = usageTriggerFor(auth);
+      const personPresent = (auth.kind === "session" || DESKTOP_MANAGED) && (trigger.kind === "user" || trigger.kind === "owner");
       try {
         assertWithinBudget(cfg, DATA_DIR);
       } catch (error) {
@@ -556,6 +558,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         const sameName = sameNameRefusal(text, members, mentions, conversationLanguage(threadId));
         if (sameName) return json(res, 409, { error: sameName });
         const quoted = resolveReplyTarget(threadId, source.replyToId);
+        if (personPresent) noteTypedSend(threadId, sendId, text);
         const message = startGroupTurn(group.id, text, quoted, sendId, "chat", undefined, {
           threadId, sender, trigger, mentions, editedMessageId: source.id,
         });
@@ -634,6 +637,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           const lineText = board?.text ?? text, lineMentions = board ? [...new Set([...(mentions ?? []), board.botId])] : mentions;
           const threadWorking = groupThreadIsWorking(current.id, threadId);
           const decision = admit("room", {}, { roomWorking: threadWorking, threadWorking });
+          if (personPresent && sendId && !pointing && !board && channelMode === "chat") noteTypedSend(threadId, sendId, lineText);
           if (decision.action === "queue") {
             const queued = queueChannelMessage(current.id, threadId, lineText, {
               replyToId: replyTo?.id,

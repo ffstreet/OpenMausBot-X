@@ -116,7 +116,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   const readBotSkillFile = (bot: BotRecord, name: string, roomDir?: string | null): string | null => {
     // The room folder's skills win: its copy of a name reads before the bot's own, this computer's or the engine's.
     if (roomDir) {
-      const room = projectFor(bot, "", roomDir, deps.instanceOf?.(bot.modelSelection.instanceId)).find((skill) => skill.name === name);
+      const room = projectFor(bot, "", roomDir, undefined, { includeNative: true }).find((skill) => skill.name === name);
       if (room) return readNativeSkillFile(room);
     }
     const own = readSkillFile(bot.id, name);
@@ -205,23 +205,23 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   /** What the project a turn works in ships for any agent; none for an engine that cannot read files. `cwd` undefined:
    * the thread's own folder. */
   const vmExecAllowed = (bot: BotRecord) => allowsTool(bot.toolScope, { kind: "mcp", server: "agents", name: "vm_exec" });
-  const projectFor = (bot: BotRecord, threadId: string, cwd?: string | null, instance = deps.instanceOf?.(bot.modelSelection.instanceId), vmWorkspace?: string): NativeSkill[] => {
+  const projectFor = (bot: BotRecord, threadId: string, cwd?: string | null, instance = deps.instanceOf?.(bot.modelSelection.instanceId), options?: { vmWorkspace?: string; includeNative?: boolean }): NativeSkill[] => {
     const engine = engineOf(instance);
-    if (!engine || (!supportsWorkspaceFiles(engine.driverKind) && (!vmWorkspace || !vmExecAllowed(bot)))) return [];
+    if (!engine || (!supportsWorkspaceFiles(engine.driverKind) && (!options?.vmWorkspace || !vmExecAllowed(bot)))) return [];
     const folder = cwd === undefined ? threadFolder(bot, threadId) : cwd;
-    return folder ? projectSkills(engine, { cwd: folder, dataDir: DATA_DIR, vmWorkspace }) : [];
+    return folder ? projectSkills(engine, { cwd: folder, dataDir: DATA_DIR, ...options }) : [];
   };
   const projectForListing = (bot: BotRecord, threadId: string): NativeSkill[] => {
     const instance = deps.instanceOf?.(bot.modelSelection.instanceId);
     const vmWorkspace = instance && !supportsWorkspaceFiles(instance.driverKind) ? deps.projectVmWorkspace?.(bot, threadId) : undefined;
-    return projectFor(bot, threadId, undefined, instance, vmWorkspace);
+    return projectFor(bot, threadId, undefined, instance, { vmWorkspace });
   };
   /** The project's skills a turn's prompt and `/` menu use, found by themselves as Claude Code finds `.claude/skills`: none
    * of a name the bot already has or its engine loads by itself. */
   const projectInUse = (bot: BotRecord, threadId: string, cwd: string | null | undefined, instance: TurnInstance | undefined, assigned: readonly string[] | undefined, roomDir?: string | null): NativeSkill[] => {
     const folder = cwd === undefined ? threadFolder(bot, threadId) : cwd;
     // The room folder's skills win every same-name: none of its names gives way to the bot's own, this computer's or the engine's.
-    if (roomDir) return projectFor(bot, threadId, roomDir, instance);
+    if (roomDir) return projectFor(bot, threadId, roomDir, instance, { includeNative: true });
     const names = new Set([
       ...resolveBotSkills(bot.id, assigned).map((skill) => skill.name), ...Object.keys(readImportedSkills()),
       ...nativesFor(bot, threadId, instance, folder).map((skill) => skill.name),
@@ -319,10 +319,10 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
    * folders. Each listing keeps its origin; the bot's own and library ones are marked here. */
   const roomMemberSkills = (bot: BotRecord, roomDir: string | null, threadId?: string): Array<SkillListing & { origin?: string; modelOnly?: true }> => {
     const instance = deps.instanceOf?.(bot.modelSelection.instanceId);
-    const project = roomDir ? projectFor(bot, "", roomDir, instance) : [];
+    const project = roomDir ? projectFor(bot, "", roomDir, instance, { includeNative: true }) : [];
     const projectNames = new Set(project.map((skill) => skill.name));
     const privateNames = new Set(listSkills(bot.id).map((skill) => skill.name));
-    const own = ownSkills(bot);
+    const own = ownSkills(bot).filter((skill) => !projectNames.has(skill.name));
     const listed = [...own, ...importedSkillListings(bot.id, new Set([...own.map((skill) => skill.name), ...projectNames]), aboutBot(bot))];
     const names = new Set([...listed.map((skill) => skill.name), ...projectNames]);
     const threadRef = threadId ?? bot.threadId;
@@ -349,18 +349,19 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     /** A turn's skills index, or the preview's without a thread: the bot's own and library skills, then the ones from
      * this computer, then the ones the project in `cwd` ships, each with a budget of its own. */
     vmProjectIndex(bot: BotRecord, threadId: string, instance: TurnInstance, vmWorkspace?: string, cwd?: string | null): string {
-      return vmWorkspace ? projectSkillsPrompt(projectFor(bot, threadId, cwd, instance, vmWorkspace), vmWorkspace) : "";
+      return vmWorkspace ? projectSkillsPrompt(projectFor(bot, threadId, cwd, instance, { vmWorkspace }), vmWorkspace) : "";
     },
 
     skillsIndex(bot: BotRecord, threadId: string | undefined, instance?: TurnInstance, cwd?: string | null, roomDir?: string | null): string {
       const assigned = threadId === undefined ? (skillsLibraryEnabled(cfg) ? bot.assignedSkills ?? [] : undefined) : conversationSkills(bot, threadId);
       const thread = threadId ?? bot.threadId;
       const project = thread ? projectInUse(bot, thread, cwd, instance, assigned, roomDir) : [];
-      const available = importsFor(bot, assigned, instance, roomDir ? new Set(project.map((skill) => skill.name)) : undefined);
+      const roomNames = roomDir ? new Set(project.map((skill) => skill.name)) : undefined;
+      const available = importsFor(bot, assigned, instance, roomNames);
       const listed = listedImports(bot, available);
-      return skillsSystemPrompt(bot.id, assigned, threadId === undefined ? undefined : conversationStartedAt(threadId)) +
+      return skillsSystemPrompt(bot.id, assigned, threadId === undefined ? undefined : conversationStartedAt(threadId), roomNames) +
         importedSkillsPrompt(listed, available.length - listed.length) + projectSkillsPrompt(project) +
-        (skillsLibraryEnabled(cfg) || !skillBurgerEnabled(cfg) ? "" : workflowSkillsPrompt(bot.id, undefined, new Set(listSkills(bot.id).map((skill) => skill.name)))); // with the library on, saved workflows are every-bot library skills already
+        (skillsLibraryEnabled(cfg) || !skillBurgerEnabled(cfg) ? "" : workflowSkillsPrompt(bot.id, undefined, new Set([...listSkills(bot.id).map((skill) => skill.name), ...(roomNames ?? [])]))); // with the library on, saved workflows are every-bot library skills already
     },
 
     /** The imported skills a turn links into its task folder: the same ones its index lists, so an engine that loads
@@ -387,13 +388,10 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       const mentioned = skillCalls(text, typed, ownStart);
       if (!mentioned.length) return text;
       const assigned = skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined;
-      const files = enabledSkillFiles(bot.id, mentioned, assigned);
-      // The room folder's skills win: its copy of a name links in before the bot's own, this computer's or the engine's.
       const roomProject = roomDir ? projectInUse(bot, threadId, roomDir, instance ?? deps.instanceOf?.(bot.modelSelection.instanceId), assigned, roomDir) : [];
-      if (roomProject.length) {
-        for (const skill of roomProject) if (mentioned.includes(skill.name) && !skill.modelOnly && !files.has(skill.name)) files.set(skill.name, skill.file);
-      }
       const roomNames = roomProject.length ? new Set(roomProject.map((skill) => skill.name)) : undefined;
+      const files = enabledSkillFiles(bot.id, mentioned.filter((name) => !roomNames?.has(name)), assigned);
+      for (const skill of roomProject) if (mentioned.includes(skill.name) && !skill.modelOnly) files.set(skill.name, skill.file);
       const add = (skills: readonly ImportedSkillView[]) => {
         for (const skill of skills) if (mentioned.includes(skill.name) && !files.has(skill.name)) files.set(skill.name, skill.file);
       };
@@ -408,7 +406,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       }
       if (files.size < mentioned.length) add(projectInUse(bot, threadId, cwd, instance, assigned, roomDir).filter((skill) => !skill.modelOnly));
       // A Skill Burger runs exactly with run_workflow, from any bot.
-      const burgers = !skillBurgerEnabled(cfg) ? [] : mentioned.flatMap((name) => { const found = !files.has(name) && findWorkflowSkill(bot.id, name); return found ? [{ name, found }] : []; });
+      const burgers = !skillBurgerEnabled(cfg) ? [] : mentioned.flatMap((name) => { const found = !files.has(name) && !roomNames?.has(name) && findWorkflowSkill(bot.id, name); return found ? [{ name, found }] : []; });
       for (const { name } of burgers) if (!files.has(name)) files.set(name, librarySkillFilePath(name));
       const expanded = skillCommandTurnText(text, files, typed, ownStart);
       return burgers.length ? `${expanded}\n\n${burgers.map(({ name, found }) => `/${name} is a saved Skill Burger: run it with the run_workflow tool (name "${name}"), filling its args from the request, rather than by hand.${burgerInputs(found.workflow)}`).join(" ")}` : expanded;

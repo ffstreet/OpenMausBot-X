@@ -9926,7 +9926,8 @@ async function runClaimedGroupMemberTurn(
       ? ensureTaskWorkspaceWithSkills(bot.id, threadId, skillsHost.turnImports(bot, threadId, instance))
       : roomTask?.conversationMove && roomTask.pinnedCwd === null ? undefined : groupTurnCwd(workspace, () => store.pinGroupCwd(readyGroup.id, threadId));
   assertRoomFolder(cwd); if (workspace && bot.memoryEnabled !== false) beginMemoryTurn(teamHost.layer(bot.id, threadId), threadId); if (workspace) { botBox.lend(bot.id, threadId, teamHost.layerDirs(bot.id, threadId)); teamFilesHost.beginTurn(bot.id, threadId); }
-  const roomSkill = roomSkillTurnNotes(readyGroup, cwd, worksInWorkspace, (dir) => skillsHost.expandSkillCommand(bot, threadId, latestUser?.text ?? "", instance, [], false, false, dir), latestUser?.text ?? "");
+  const roomSkillLine = latestUser && !cardContinuation && !orchestration && operation?.newConversationTurn && operation.requestMessageId === latestUser.id ? [latestUser] : [];
+  const roomSkill = roomSkillTurnNotes(readyGroup, cwd, worksInWorkspace, (dir) => skillsHost.expandSkillCommand(bot, threadId, latestUser?.text ?? "", instance, roomSkillLine, false, false, dir), latestUser?.text ?? "");
   {
     const drift = checkSoulDrift(bot.id, bot.soul ?? "", bot.soulHash ?? "");
     if (drift.drift !== Boolean(bot.soulDrift)) store.patchBot(bot.id, { soulDrift: drift.drift });
