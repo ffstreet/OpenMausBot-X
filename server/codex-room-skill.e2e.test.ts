@@ -13,20 +13,21 @@ it("expands a paired person's room skill to the room copy and leaves an API send
   try {
     fixture = await launchVerificationServer({ FAKE_CODEX_CALL_LOG: callLog }, undefined, undefined, undefined, undefined, undefined, ["codex"]);
     const { url } = fixture.info;
-    const api = async (method: string, path: string, body?: unknown, token?: string) => {
+    const api = async <T = unknown>(method: string, path: string, body?: unknown, token?: string): Promise<T> => {
       const response = await fetch(url + path, {
         method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10_000),
       });
       const value = await response.json();
-      expect(response.ok, `${method} ${path} returned ${response.status} ${value.error ?? ""}`).toBe(true);
-      return value;
+      const error = value && typeof value === "object" && "error" in value ? value.error : "";
+      expect(response.ok, `${method} ${path} returned ${response.status} ${error}`).toBe(true);
+      return value as T;
     };
-    const { code } = await api("POST", "/api/auth/pairing", { label: "Owner", scopes: ["admin", "client"] });
-    const { token } = await api("POST", "/api/auth/pair", { code });
+    const { code } = await api<{ code: string }>("POST", "/api/auth/pairing", { label: "Owner", scopes: ["admin", "client"] });
+    const { token } = await api<{ token: string }>("POST", "/api/auth/pair", { code });
     expect(token).toBeTruthy();
-    const { bot } = await api("POST", "/api/bots", { name: "Room skill Bot", modelSelection: { instanceId: "codex", model: "fake-model" } }, token);
-    const { group } = await api("POST", "/api/groups", {
+    const { bot } = await api<{ bot: { id: string } }>("POST", "/api/bots", { name: "Room skill Bot", modelSelection: { instanceId: "codex", model: "fake-model" } }, token);
+    const { group } = await api<{ group: { id: string; threadId: string } }>("POST", "/api/groups", {
       name: "Skill room", memberIds: [bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } },
     }, token);
     const name = "color-check";
@@ -45,11 +46,11 @@ it("expands a paired person's room skill to the room copy and leaves an API send
     const send = async (replyCount: number, session?: string) => {
       const start = calls().length;
       const text = `/${name}`;
-      const { message } = await api("POST", `/api/groups/${group.id}/messages`, { text, threadId: group.threadId, sendId: randomUUID() }, session);
+      const { message } = await api<{ message: { text: string } }>("POST", `/api/groups/${group.id}/messages`, { text, threadId: group.threadId, sendId: randomUUID() }, session);
       expect(message.text).toBe(text);
       await expect.poll(async () => {
-        const { messages } = await api("GET", `/api/threads/${group.threadId}/messages`);
-        return messages.filter((row: { role: string; text?: string }) => row.role === "bot" && row.text === "done from fake codex").length;
+        const { messages } = await api<{ messages: Array<{ role: string; text?: string }> }>("GET", `/api/threads/${group.threadId}/messages`);
+        return messages.filter((row) => row.role === "bot" && row.text === "done from fake codex").length;
       }, { timeout: 20_000 }).toBe(replyCount);
       const input = calls().slice(start).find((call) => call.method === "turn/start")?.params?.input;
       expect(input).toBeDefined();
