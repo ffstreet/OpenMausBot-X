@@ -19,13 +19,16 @@ export interface RoomApprovalState {
 
 /** The level a bot's turn in a room runs at: the room's own level when it carries one, else the bot's own — and a
  * conversation moved into the room asks, unless the room says otherwise. A level the bot's engine cannot run
- * answers at Ask instead. */
+ * answers at Ask instead.
+ * A turn a guest drives from outside keeps its capped level, whatever the room carries. */
 export function roomApprovalMode(
   room: RoomApprovalState | undefined,
   threadId: string,
   own: ApprovalMode,
   supported: (level: ApprovalMode) => boolean = () => true,
+  guestDriven: boolean = false,
 ): ApprovalMode {
+  if (guestDriven) return own;
   const level = room?.approvalMode;
   if (level) return supported(level) ? level : "ask";
   if (room?.tasks?.some((task) => task.threadId === threadId && task.conversationMove)) return "ask";
