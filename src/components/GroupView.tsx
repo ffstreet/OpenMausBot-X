@@ -5,6 +5,7 @@ import { useActiveLocale } from "@/lib/use-active-locale";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { Square } from "lucide-react";
 import {
+  api,
   visibleMessages,
   formatTime,
   openRoomThread,

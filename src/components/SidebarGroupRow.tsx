@@ -57,12 +57,14 @@ export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, d
       data-sidebar-group-row={group.id}
       aria-current={selected && !expanded ? "page" : undefined}
       onClick={() => (onOpen ? onOpen(false) : openRoomRow(dispatch, group, store.state(), viewerEmail))}
-      onContextMenu={onMenu && !onOpen && ((e) => {
+      onContextMenu={onMenu && ((e) => {
+        if (onOpen) return;
         e.preventDefault();
         onMenu({ groupId: group.id, x: e.clientX, y: e.clientY });
       })}
       // The ContextMenu key's native event carries no useful coordinates.
-      onKeyDown={onMenu && !onOpen && ((e) => {
+      onKeyDown={onMenu && ((e) => {
+        if (onOpen) return;
         if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
         e.preventDefault();
         const rect = e.currentTarget.getBoundingClientRect();
