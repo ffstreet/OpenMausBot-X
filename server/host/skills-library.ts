@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
-import { skillCalls, skillCommandTurnText } from "../../shared/skill-command.ts";
+import { offersSkillCommand, skillCalls, skillCommandTurnText } from "../../shared/skill-command.ts";
+import { SKILL_FILE_MAX_BYTES } from "../../shared/skill-md.ts";
 import { isSkillSwitchAction, type SkillRequestCardData, type SkillShareRecord } from "../../shared/skill-request.ts";
 import { allowsTool } from "../../shared/tool-scope.ts";
 import { narrowestAudience, intersectAudience } from "../bot-visibility.ts";
@@ -11,7 +12,7 @@ import { appendDecision } from "../decision-log.ts";
 import { UNDO_STALE, type DirectApply } from "../direct-apply.ts";
 import {
   importedSkillListings, importedSkillsFor, importedSkillsPrompt, listedImportedSkills, nativeSkillFolders, readImportedSkillFile,
-  readImportedSkills, type ImportedSkillView, type SkillTurnEngine,
+  readFileNoFollow, readImportedSkills, type ImportedSkillView, type SkillTurnEngine,
 } from "../imported-skills.ts";
 import { isNativeSkillEnabled } from "../native-skill-choices.ts";
 import { nativeSkillListing, nativeSkills, projectSkillListing, projectSkills, projectSkillsPrompt, readNativeSkillFile, type NativeSkill } from "../native-skills.ts";
@@ -334,11 +335,45 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     ];
   };
 
+  const commandSkillFiles = (bot: BotRecord, threadId: string, mentioned: readonly string[], instance?: TurnInstance, privateOnly = false, roomDir?: string | null) => {
+    const assigned = skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined;
+    const roomProject = roomDir ? projectInUse(bot, threadId, roomDir, instance ?? deps.instanceOf?.(bot.modelSelection.instanceId), assigned, roomDir) : [];
+    const roomNames = roomProject.length ? new Set(roomProject.map((skill) => skill.name)) : undefined;
+    const files = enabledSkillFiles(bot.id, mentioned.filter((name) => !roomNames?.has(name)), assigned);
+    for (const skill of roomProject) if (mentioned.includes(skill.name) && !skill.modelOnly) files.set(skill.name, skill.file);
+    const add = (skills: readonly ImportedSkillView[]) => {
+      for (const skill of skills) if (mentioned.includes(skill.name) && !files.has(skill.name)) files.set(skill.name, skill.file);
+    };
+    if (files.size < mentioned.length) add(importsFor(bot, assigned, instance, roomNames));
+    const engine = files.size < mentioned.length ? engineOf(instance ?? deps.instanceOf?.(bot.modelSelection.instanceId)) : undefined;
+    const cwd = engine ? threadFolder(bot, threadId, privateOnly) : null;
+    if (files.size < mentioned.length) {
+      // A skill switched off on the Skills page stays off, even when the engine holds one of the same name.
+      const switched = new Set([...resolveBotSkills(bot.id, assigned), ...importedSkillListings(bot.id, new Set())]
+        .filter((skill) => !skill.enabled).map((skill) => skill.name));
+      add(nativesFor(bot, threadId, instance, cwd).filter((skill) => !switched.has(skill.name) && !roomNames?.has(skill.name) && isNativeSkillEnabled(bot.id, skill.name)));
+    }
+    if (files.size < mentioned.length) add(projectInUse(bot, threadId, cwd, instance, assigned, roomDir).filter((skill) => !skill.modelOnly));
+    // A Skill Burger runs exactly with run_workflow, from any bot.
+    const burgers = !skillBurgerEnabled(cfg) ? [] : mentioned.flatMap((name) => { const found = !files.has(name) && !roomNames?.has(name) && findWorkflowSkill(bot.id, name); return found ? [{ name, found }] : []; });
+    for (const { name } of burgers) if (!files.has(name)) files.set(name, librarySkillFilePath(name));
+    return { files, burgers };
+  };
+
+  const composerSkillFile = (bot: BotRecord, threadId: string, name: string, roomDir?: string | null, instanceId = bot.modelSelection.instanceId, privateOnly = false) => {
+    if (!offersSkillCommand(name)) return null;
+    const { files } = commandSkillFiles(bot, threadId, [name], deps.instanceOf?.(instanceId), privateOnly, roomDir);
+    const file = files.get(name);
+    const text = file ? readFileNoFollow(file, SKILL_FILE_MAX_BYTES)?.toString("utf8") : undefined;
+    return file && text !== undefined ? { file, text } : null;
+  };
+
   return {
     listBotSkills,
     readBotSkillFile,
     readBotSkillFiles,
     roomMemberSkills,
+    composerSkillFile,
 
     mode,
 
@@ -387,27 +422,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       const typed = typedWords(threadId, lines);
       const mentioned = skillCalls(text, typed, ownStart);
       if (!mentioned.length) return text;
-      const assigned = skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined;
-      const roomProject = roomDir ? projectInUse(bot, threadId, roomDir, instance ?? deps.instanceOf?.(bot.modelSelection.instanceId), assigned, roomDir) : [];
-      const roomNames = roomProject.length ? new Set(roomProject.map((skill) => skill.name)) : undefined;
-      const files = enabledSkillFiles(bot.id, mentioned.filter((name) => !roomNames?.has(name)), assigned);
-      for (const skill of roomProject) if (mentioned.includes(skill.name) && !skill.modelOnly) files.set(skill.name, skill.file);
-      const add = (skills: readonly ImportedSkillView[]) => {
-        for (const skill of skills) if (mentioned.includes(skill.name) && !files.has(skill.name)) files.set(skill.name, skill.file);
-      };
-      if (files.size < mentioned.length) add(importsFor(bot, assigned, instance, roomNames));
-      const engine = files.size < mentioned.length ? engineOf(instance ?? deps.instanceOf?.(bot.modelSelection.instanceId)) : undefined;
-      const cwd = engine ? threadFolder(bot, threadId, privateOnly) : null;
-      if (files.size < mentioned.length) {
-        // A skill switched off on the Skills page stays off, even when the engine holds one of the same name.
-        const switched = new Set([...resolveBotSkills(bot.id, assigned), ...importedSkillListings(bot.id, new Set())]
-          .filter((skill) => !skill.enabled).map((skill) => skill.name));
-        add(nativesFor(bot, threadId, instance, cwd).filter((skill) => !switched.has(skill.name) && !roomNames?.has(skill.name) && isNativeSkillEnabled(bot.id, skill.name)));
-      }
-      if (files.size < mentioned.length) add(projectInUse(bot, threadId, cwd, instance, assigned, roomDir).filter((skill) => !skill.modelOnly));
-      // A Skill Burger runs exactly with run_workflow, from any bot.
-      const burgers = !skillBurgerEnabled(cfg) ? [] : mentioned.flatMap((name) => { const found = !files.has(name) && !roomNames?.has(name) && findWorkflowSkill(bot.id, name); return found ? [{ name, found }] : []; });
-      for (const { name } of burgers) if (!files.has(name)) files.set(name, librarySkillFilePath(name));
+      const { files, burgers } = commandSkillFiles(bot, threadId, mentioned, instance, privateOnly, roomDir);
       const expanded = skillCommandTurnText(text, files, typed, ownStart);
       return burgers.length ? `${expanded}\n\n${burgers.map(({ name, found }) => `/${name} is a saved Skill Burger: run it with the run_workflow tool (name "${name}"), filling its args from the request, rather than by hand.${burgerInputs(found.workflow)}`).join(" ")}` : expanded;
     },

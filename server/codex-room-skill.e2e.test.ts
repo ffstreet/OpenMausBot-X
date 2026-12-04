@@ -41,6 +41,13 @@ it("expands a paired person's room skill to the room copy and leaves an API send
     writeFileSync(skillPath, skill("jade"));
     await api("PATCH", `/api/groups/${group.id}`, { cwd }, token);
 
+    const roomPreview = `/api/groups/${group.id}/skills/${name}/preview?threadId=${group.threadId}`;
+    const botPreview = `/api/bots/${bot.id}/skills/${name}/preview`;
+    expect(await api("GET", roomPreview, undefined, token)).toMatchObject({ copies: [{ text: skill("jade") }] });
+    expect(await api("GET", botPreview, undefined, token)).toEqual({ copies: [{ text: skill("amber") }] });
+    const unrelated = await fetch(`${url}${botPreview}?threadId=${group.threadId}`, { headers: { authorization: `Bearer ${token}` } });
+    expect(unrelated.status).toBe(404);
+
     const calls = (): Array<{ method: string; params?: { input?: Array<{ text?: string }> } }> => existsSync(callLog)
       ? readFileSync(callLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
     const send = async (replyCount: number, session?: string) => {

@@ -206,6 +206,26 @@ describe("the / menu in the composer", () => {
     expect(labels()).toEqual(["/fork-release", "/standup"]);
     flushSync(() => options()[1]!.click());
     expect(input.value).toBe("write it up with /standup ");
+    expect(container.querySelector(".mention-editor-skill-link")?.textContent).toBe("standup");
+  });
+
+  it("opens the cited SKILL.md without inserting a link or sending the draft", async () => {
+    const skillBody = "---\nname: standup\n---\n\nWrite the weekly standup.";
+    const fetch = vi.fn(async () => Response.json({ copies: [{ text: skillBody }] }));
+    vi.stubGlobal("fetch", fetch);
+    const draft = "Use /standup, but leave `/standup` and /unknown alone.";
+    const input = fill(draft);
+    const links = container.querySelectorAll<HTMLAnchorElement>(".mention-editor-skill-link");
+    expect(links).toHaveLength(1);
+    const link = links[0]!;
+    expect(link.textContent).toBe("standup");
+    expect(link.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(input.value).toBe(draft);
+    flushSync(() => link.click());
+    await vi.waitFor(() => expect(container.querySelector("dialog[open] pre")?.textContent).toBe(skillBody));
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining(`/api/bots/${bot.id}/skills/standup/preview?threadId=${bot.threadId}`), expect.anything());
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(input.value).toBe(draft);
   });
 
   it("adds no second space when text already follows the pick", () => {

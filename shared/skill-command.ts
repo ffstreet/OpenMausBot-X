@@ -85,14 +85,17 @@ export function blankCode(text: string): string {
  * one of those after it. */
 const SKILL_CALL = /(?:^|\s)\/([a-z0-9-]+)(?=$|\s|[.,;:!?)]+(?:$|\s))/g;
 
-/** Each `/name` in `text` outside code, in order and once each, never a built-in. A path or link such as "a/b" or
- * "https://x/y" names nothing. */
+export function skillMentionRanges(text: string): Array<{ name: string; start: number; end: number }> {
+  return [...blankCode(text).matchAll(SKILL_CALL)].flatMap((match) => {
+    const name = match[1]!;
+    const end = match.index + match[0].length;
+    return offersSkillCommand(name) ? [{ name, start: end - name.length, end }] : [];
+  });
+}
+
+/** Each `/name` outside code, in order and once each. */
 export function skillMentions(text: string): string[] {
-  const found = new Set<string>();
-  for (const match of blankCode(text).matchAll(SKILL_CALL)) {
-    if (offersSkillCommand(match[1]!)) found.add(match[1]!);
-  }
-  return [...found];
+  return [...new Set(skillMentionRanges(text).map(({ name }) => name))];
 }
 
 /**

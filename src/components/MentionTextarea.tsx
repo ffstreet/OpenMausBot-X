@@ -1,18 +1,23 @@
+import { BookOpen } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject, type TextareaHTMLAttributes } from "react";
 import { type MentionPeer } from "@/lib/mentions";
+import { t } from "@/lib/i18n";
+import { skillMentionRanges } from "../../shared/skill-command";
 import { MentionText } from "./MentionText";
 
 const TEXT_LAYOUT = ["font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-feature-settings", "font-variation-settings",
   "letter-spacing", "word-spacing", "line-height", "text-indent", "tab-size", "padding-top", "padding-right", "padding-bottom", "padding-left"] as const;
 
-export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClassName, ghost, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement> & {
+export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClassName, ghost, skillLinks, onOpenSkill, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement> & {
   wrapperClassName?: string;
   /** Drawn over the empty field in its own text layout, in place of the placeholder. */
   ghost?: ReactNode;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   peers: readonly MentionPeer[];
   everyone?: boolean;
+  skillLinks?: ReadonlyMap<string, string>;
+  onOpenSkill?(name: string, href: string): void;
 }) {
   const [composing, setComposing] = useState(false);
   const mirrorRef = useRef<HTMLDivElement>(null);
@@ -55,15 +60,28 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
     if (inputRef.current) observer.observe(inputRef.current);
     return () => observer.disconnect();
   }, [inputRef, resize, sync]);
-  return <div data-composing={composing || undefined} data-ghost={ghostShown ? "" : undefined} className={cn("mention-editor relative min-w-0 flex-1 self-center", wrapperClassName)}>
-    <div ref={mirrorRef} dir={props.dir} aria-hidden="true" className="mention-editor-mirror pointer-events-none absolute inset-0 overflow-hidden">
-      <MentionText text={String(props.value ?? "")} peers={peers} everyone={everyone} />{"\n"}
-    </div>
+  const text = String(props.value ?? "");
+  const inlineLinks = skillLinks?.size ? skillMentionRanges(text).flatMap(({ name, start, end }) => {
+    const href = skillLinks.get(name);
+    if (!href) return [];
+    return [{ start: start - 1, end, node: <>
+      <span aria-hidden="true" className="mention-editor-skill-prefix">/</span>
+      <a href={href} title={t("skills.fullSkill", { name })} draggable={false}
+        className="mention-editor-skill-link pointer-events-auto relative underline underline-offset-2"
+        onClick={(event) => { event.preventDefault(); onOpenSkill?.(name, href); }}>
+        <BookOpen aria-hidden="true" className="absolute end-full top-1/2 me-px size-[0.75em] -translate-y-1/2" />{name}
+      </a>
+    </> }];
+  }) : [];
+  return <div data-composing={composing || undefined} data-skill-links={inlineLinks.length > 0 || undefined} data-ghost={ghostShown ? "" : undefined} className={cn("mention-editor relative min-w-0 flex-1 self-center", wrapperClassName)}>
     {ghostShown ? <div ref={ghostRef} dir={props.dir} className="mention-editor-ghost pointer-events-none absolute inset-0 overflow-hidden">{ghost}</div> : null}
     <textarea {...props} ref={inputRef}
       onCompositionStart={(event) => { setComposing(true); props.onCompositionStart?.(event); }}
       onCompositionEnd={(event) => { setComposing(false); props.onCompositionEnd?.(event); }}
       onBlur={(event) => { setComposing(false); props.onBlur?.(event); }}
       onScroll={(event) => { sync(); props.onScroll?.(event); }} />
+    <div ref={mirrorRef} dir={props.dir} aria-hidden={inlineLinks.length ? undefined : true} className={cn("mention-editor-mirror pointer-events-none absolute inset-0 overflow-hidden", inlineLinks.length > 0 && "z-[1]")}>
+      <MentionText text={text} peers={peers} everyone={everyone} inlineLinks={inlineLinks} />{"\n"}
+    </div>
   </div>;
 }
