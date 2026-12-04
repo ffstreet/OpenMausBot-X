@@ -194,9 +194,11 @@ describe("message actions row", () => {
     expect(items()).toHaveLength(0);
   });
 
-  it("opens the menu leftward when the chat column that clips sideways ends before the window", async () => {
+  it("keeps both portaled menus inside the chat column", async () => {
     await render();
-    host.style.overflowX = "hidden";
+    host.setAttribute("data-look", "chat");
+    const restoreWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1000 });
     const rect = (left: number, width: number) => new DOMRect(left, 100, width, 30);
     const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this === host) return rect(0, 600);
@@ -206,15 +208,15 @@ describe("message actions row", () => {
     });
     try {
       await act(async () => more().click());
-      const menu = host.querySelector<HTMLElement>("[role=menu]")!;
-      expect(menu.classList.contains("end-0")).toBe(true);
-      expect(menu.classList.contains("start-0")).toBe(false);
+      // The sheet is portaled to the document, so look it up through the trigger.
+      expect(sheet()?.style.left).toBe("352px");
       await act(async () => items()[0]!.click());
       await act(async () => { body().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 500, clientY: 20 })); });
-      expect(host.querySelector<HTMLElement>("[role=menu]")!.style.translate).toMatch(/^-100%/);
+      expect(sheet()?.style.left).toBe("292px");
     } finally {
       spy.mockRestore();
-      host.style.overflowX = "";
+      if (restoreWidth) Object.defineProperty(window, "innerWidth", restoreWidth);
+      else delete (window as { innerWidth?: number }).innerWidth;
     }
   });
 
