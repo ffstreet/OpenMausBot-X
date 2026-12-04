@@ -96,6 +96,16 @@ describe("room skill priority (folder > private > global)", () => {
     const record = roomRecord(bot);
     expect(host.readBotSkillFile(record, "deploy")).toContain("PRIVATE COPY");
     expect(host.readBotSkillFile(record, "deploy", room)).toContain("ROOM COPY");
+    const engine = { instanceId: "codex", driverKind: "codex" };
+    expect(host.expandSkillCommand(record, "t1", "/deploy", engine, [], true, false, room))
+      .toContain(JSON.stringify(join(room, ".agents", "skills", "deploy", "SKILL.md")));
+    expect(host.expandSkillCommand(record, "t1", "/deploy", engine, [], true))
+      .toContain(JSON.stringify(join(DATA_DIR, "workspaces", bot, "skills", "deploy", "SKILL.md")));
+    const index = host.skillsIndex(record, "t1", engine, room, room);
+    expect(index).toContain(JSON.stringify(join(room, ".agents", "skills", "deploy", "SKILL.md")));
+    expect(index).not.toContain(JSON.stringify(join(DATA_DIR, "workspaces", bot, "skills", "deploy", "SKILL.md")));
+    writeFileSync(join(room, ".agents", "skills", "deploy", "SKILL.md"), skillMd("deploy", "MODEL ONLY").replace("\n---\n", "\nuser-invocable: false\n---\n"));
+    expect(host.expandSkillCommand(record, "t1", "/deploy", engine, [], true, false, room)).toBe("/deploy");
   });
 
   it("without the room folder the private chat order holds: private over this computer's copy", () => {

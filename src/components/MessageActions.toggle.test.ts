@@ -194,6 +194,32 @@ describe("message actions row", () => {
     expect(items()).toHaveLength(0);
   });
 
+  it("keeps both portaled menus inside the chat column", async () => {
+    await render();
+    host.setAttribute("data-look", "chat");
+    const restoreWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1000 });
+    const rect = (left: number, width: number) => new DOMRect(left, 100, width, 30);
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === host) return rect(0, 600);
+      if (this.getAttribute("role") === "menu") return rect(0, 208);
+      if (this.dataset.testid === "message-actions") return rect(500, 60);
+      return rect(500, 30);
+    });
+    try {
+      await act(async () => more().click());
+      // The sheet is portaled to the document, so look it up through the trigger.
+      expect(sheet()?.style.left).toBe("352px");
+      await act(async () => items()[0]!.click());
+      await act(async () => { body().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 500, clientY: 20 })); });
+      expect(sheet()?.style.left).toBe("292px");
+    } finally {
+      spy.mockRestore();
+      if (restoreWidth) Object.defineProperty(window, "innerWidth", restoreWidth);
+      else delete (window as { innerWidth?: number }).innerWidth;
+    }
+  });
+
   it("keeps a row that must stay reachable out", async () => {
     await render(true);
     expect(shown()).toBe(true);

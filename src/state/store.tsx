@@ -1,8 +1,9 @@
 import { cloudAsleep, onCloudPower } from "../lib/cloud-power";
 import { api, ApiError, retryRequest, snapshotArrays } from "./api"; import { serverFetch } from "@/lib/relay-server";
 import { cancelGroupQueued, steerGroupQueued } from "./group-queue-actions";
-import { capHeldInBackground, loadOlderPage, MESSAGE_PAGE_SIZE, olderThanHeld, reduceOlderMessages, reduceTrimHeldMessages } from "./message-history";
+import { capHeldInBackground, loadOlderPage, MESSAGE_PAGE_SIZE, olderThanHeld, reduceOlderMessages, reduceTrimHeldMessages } from "./message-history"; import { EMPTY_DEPARTMENT_META, type DepartmentMetaSnapshot } from "../../shared/departments";
 import { readChatSnapshot } from "./chat-snapshot";
+import { appendPeripheralUpdate, peripheralUpdate } from "./peripheral-snapshot";
 import { followHeldTails, noteAppPagePatch } from "./held-tails";
 export { MESSAGE_PAGE_SIZE } from "./message-history";
 import { addForkOptimistic, reduceForkPanel, removeForkOptimistic, runForkEffect, type ForkPanelAction, type ForkPanelState } from "./fork-panel";
@@ -20,7 +21,7 @@ import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./t
 import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
 import { patchGroupTask, patchRoomExecution } from "./thread-edits"; import { unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install"; import { holdRestoredUnread, launchNavigation } from "./read-visible";
-import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
+import { leafAfterOptimisticRollback, optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
 import { patchedGroups, roomAnswers, snapshotPatch } from "./room-frames";
 import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state";
 import { hydratedSelectedId, keepBotNavigation, keepGroupNavigation, navigatedSince, switchBotBranch, visibleMessages } from "./snapshot-navigation";
@@ -116,7 +117,7 @@ export type SecretRequestCardData = Omit<import("../../shared/wire").SecretReque
 
 export type ComputerControlState = { held: boolean; helpReason: string | null; help?: import("../../shared/wire").ComputerHelpRef | null };
 
-export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "app" | "automated" | "waitId" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "sender" | "setupSuggestion" | "settingsCard" | "emailDraft" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "checkBack" | "checkRound" | "handoff" | "bugReport" | "engineCompaction" | "stoppedBy" | "askedBy" | "canContinue" | "continueBy"> {
+export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "app" | "automated" | "waitId" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "sender" | "setupSuggestion" | "settingsCard" | "emailDraft" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "draftBlock" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "checkBack" | "checkRound" | "handoff" | "bugReport" | "engineCompaction" | "stoppedBy" | "askedBy" | "canContinue" | "continueBy"> {
   id: string;
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app";
@@ -162,7 +163,7 @@ export interface Message extends Pick<import("../../shared/wire").WireMessage, "
 
 export type GroupDefaultResponder = import("../../shared/wire").GroupDefaultResponder;
 
-export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chiefAbsent" | "farMembers" | "turnsPerMember" | "historyArchive"> {
+export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chiefAbsent" | "farMembers" | "turnsPerMember" | "historyArchive" | "defaultKind" | "crossDepartment" | "historyArchive"> {
   usage?: GroupThreadUsage | null;
   id: string;
   threadId: string;
@@ -207,7 +208,7 @@ export interface GroupTask extends RoomExecutionSettings {
   pinned?: boolean;
   updatedAt?: number;
   turnTimeoutMinutes?: number;
-  archivedAt?: number; activity?: "waiting-on-you"; closedAt?: number; closedBy?: import("../../shared/room-threads").RoomThreadCloser;
+  archivedAt?: number; activity?: "waiting-on-you"; closedAt?: number; closedBy?: import("../../shared/room-threads").RoomThreadCloser; owner?: import("../../shared/room-threads").RoomThreadOwner;
   lastThreadOrderAt?: number;
   working?: boolean; steerInstanceId?: string | null;
   busyBotId?: string | null;
@@ -261,6 +262,7 @@ export interface ThreadOpener {
   at: number; burstId?: string;
 }
 
+export type RoomThreadOwner = import("../../shared/room-threads").RoomThreadOwner;
 export interface ThreadCloser {
   botId: string;
   name: string;
@@ -277,7 +279,7 @@ export interface TaskUsage {
   context?: { tokens: number; window?: number };
 }
 
-export interface Bot extends DefaultBotFields, Pick<WireBot, "remoteDesktopId" | "mascotFaceColor" | "mascotBodyColor" | "mascotMaterial" | "access" | "yourAccess" | "onlyPeopleAdded" | "voicePlaybackRate" | "liveOverride" | "newThreadModel"> {
+export interface Bot extends DefaultBotFields, Pick<WireBot, "remoteDesktopId" | "mascotFaceColor" | "mascotBodyColor" | "mascotMaterial" | "access" | "yourAccess" | "onlyPeopleAdded" | "departmentShared" | "departmentPlusPeople" | "voicePlaybackRate" | "liveOverride" | "newThreadModel"> {
   toolScope?: ToolScope;
   waitingForTeammates?: boolean;
   id: string;
@@ -484,8 +486,9 @@ export interface ModelVariantSession {
 export interface AppState {
   bots: Bot[];
   groups: Group[];
-  sections?: string[];
+  sections?: string[]; departmentMeta: DepartmentMetaSnapshot;
   instances: InstanceInfo[];
+  instancesLoaded: boolean;
   modelVariantSessions: Record<string, ModelVariantSession>;
   config: ConfigStatus | null;
   liveCall: LiveCallState | null;
@@ -563,7 +566,7 @@ export type Action =
       type: "hydrate";
       bots: Bot[];
       groups: Group[];
-      sections?: string[];
+      sections?: string[]; departmentMeta?: DepartmentMetaSnapshot;
       computerControl: Record<string, ComputerControlState>;
       botQueuedMessages?: AppState["pendingQueued"];
       preserveNavigation?: boolean;
@@ -572,13 +575,14 @@ export type Action =
       resumeId?: string;
     }
   | { type: "botQueues"; queues: AppState["pendingQueued"] }
-  | { type: "sections"; sections: string[] } | { type: "sectionsOrdered"; sections: string[] }
+  | { type: "sections"; sections: string[] } | { type: "sectionsOrdered"; sections: string[] } | { type: "departmentMeta"; departmentMeta: DepartmentMetaSnapshot }
   | { type: "botsOrdered"; botIds: string[] } | { type: "groupsOrdered"; groupIds: string[] }
   | { type: "sectionDeleted"; section: string; sections: string[] }
   | { type: "showRoutines"; section?: "schedule" | "logs"; view?: "calendar" | "list"; botId?: string; routineId?: string; runStatus?: RoutineRunStatusFilter }
   | { type: "showTeamMap" } | { type: "showPublishedApps" } | { type: "showSkillBurgers" } | { type: "showTeamFiles" } | { type: "showAnnouncements" } | { type: "showWebPanel"; id: string }
   | { type: "showFiles"; suggest?: string[] }
   | { type: "showChat" }
+  | { type: "peripheralSnapshot"; snapshot: Action; updates: readonly Action[] }
   | { type: "routinesHydrated"; routines: Routine[]; runs: RoutineRun[]; since?: number; runLimits?: RoutineRunLimits }
   | { type: "routinesLoadFailed" } | { type: "routineRunsLoaded"; runs: RoutineRun[]; from?: number; to?: number }
   | { type: "routinePatched"; routine: Routine }
@@ -876,7 +880,7 @@ function reduceApp(state: AppState, action: Action): AppState {
           if (merged.description === null) merged.description = undefined;
           return keepGroupNavigation(previous, merged, action.preserveNavigation === true && navigatedSince(previous, action.navigationSince, state.transcriptGeneration), action.taskIdsAtStart);
         }),
-        sections: action.sections ?? [],
+        sections: action.sections ?? [], departmentMeta: action.departmentMeta ?? state.departmentMeta,
         computerControl: action.computerControl,
         selectedId,
         hydrated: true as const,
@@ -904,7 +908,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         bots: state.bots.map(bot => bot.section === action.section ? { ...bot, section: undefined } : bot),
         groups: state.groups.map(group => group.section === action.section ? { ...group, section: undefined } : group),
       };
-    case "sections": return { ...state, sections: action.sections };
+    case "sections": return { ...state, sections: action.sections }; case "departmentMeta": return { ...state, departmentMeta: action.departmentMeta };
     case "sectionsOrdered": { const sections = reorderNamesIfMoved(state.sections ?? [], action.sections); return sections ? { ...state, sections } : state; }
     // The server's fleet or room order (PUT /api/bots/order, /api/groups/order): a stable partial reorder, so the sidebar shows what a phone just did.
     case "botsOrdered": { const bots = reorderIfMoved(state.bots, action.botIds); return bots ? { ...state, bots } : state; }
@@ -937,6 +941,8 @@ function reduceApp(state: AppState, action: Action): AppState {
         filesSuggest: action.type === "showFiles" && action.suggest?.length ? action.suggest : null, webPanelId: action.type === "showWebPanel" ? action.id : state.webPanelId,
         settingsOpen: false, computerOpen: false, inspectorOpen: false, activityOpen: false, appSettingsOpen: false, pluginsOpen: false,
       };
+    case "peripheralSnapshot":
+      return action.updates.reduce(reducer, reducer(state, action.snapshot));
     case "routinesHydrated":
       return { ...state, routines: action.routines, routineRuns: trimRoutineRuns(action.runs), routineRunsSince: action.since ?? null, routinesLoadState: "ready", routineRunLimits: action.runLimits };
     case "routinesLoadFailed":
@@ -1000,8 +1006,11 @@ function reduceApp(state: AppState, action: Action): AppState {
       const selectedId = state.selectedId === action.groupId ? (state.bots[0]?.id ?? "") : state.selectedId;
       return { ...state, groups, selectedId };
     }
-    case "instances":
-      return { ...state, instances: action.instances };
+    case "instances": {
+      const supported = new Set(action.instances.filter(instance => instance.capabilities?.modelVariants).map(instance => instance.instanceId));
+      const modelVariantSessions = Object.fromEntries(Object.entries(state.modelVariantSessions).filter(([, session]) => supported.has(session.instanceId)));
+      return { ...state, instances: action.instances, instancesLoaded: true, modelVariantSessions };
+    }
     case "configStatus":
       return sameJson(state.config, action.config) ? state : { ...state, config: action.config };
     case "liveCall":
@@ -1128,7 +1137,7 @@ function reduceApp(state: AppState, action: Action): AppState {
       if ((switchedThread || (before.awaitingThreadSnapshot && action.bot.threadId === before.threadId)) &&
           Array.isArray(action.bot.messages)) {
         // The slim deletion broadcast can beat the full snapshot; later duplicate snapshots must not overwrite newer messages.
-        return reducer(switching, { type: "taskSwitched", bot: { ...before, ...action.bot, computer: action.bot.computer, section: action.bot.section, toolScope: action.bot.toolScope, managedSections: action.bot.managedSections, messages: action.bot.messages, browserProfile: action.bot.browserProfile, vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, liveVoice: action.bot.liveVoice, newThreadModel: action.bot.newThreadModel } });
+        return reducer(switching, { type: "taskSwitched", bot: { ...before, ...action.bot, computer: action.bot.computer, section: action.bot.section, toolScope: action.bot.toolScope, managedSections: action.bot.managedSections, messages: action.bot.messages, browserProfile: action.bot.browserProfile, vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, liveVoice: action.bot.liveVoice, newThreadModel: action.bot.newThreadModel } });
       }
       const patched = updateBot(switching, action.bot.id, (b) => ({
         ...b,
@@ -1141,7 +1150,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         computer: action.bot.computer,
         toolScope: action.bot.toolScope,
         section: action.bot.section, managedSections: action.bot.managedSections,
-        vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, liveVoice: action.bot.liveVoice, liveOverride: action.bot.liveOverride, newThreadModel: action.bot.newThreadModel,
+        vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, liveVoice: action.bot.liveVoice, liveOverride: action.bot.liveOverride, newThreadModel: action.bot.newThreadModel,
         tasks: action.bot.tasks ? mergeTaskStamps(b.tasks, action.bot.tasks) : b.tasks,
         // Old approvals must never be sent to the replacement thread while its transcript loads.
         messages: switchedThread ? [] : b.messages,
@@ -1238,7 +1247,7 @@ function reduceApp(state: AppState, action: Action): AppState {
           ...current,
           messages: remove(current.messages, optimistic),
           activeLeafId: current.activeLeafId === id
-            ? (action.restoreLeafId !== undefined ? action.restoreLeafId : (optimistic.parentId ?? null))
+            ? (action.restoreLeafId !== undefined ? action.restoreLeafId : leafAfterOptimisticRollback(current.messages, optimistic))
             : current.activeLeafId,
         }));
         const task = bot.tasks?.find((candidate) => candidate.threadId === action.threadId);
@@ -1308,8 +1317,10 @@ function reduceApp(state: AppState, action: Action): AppState {
       const owner = state.bots.find((bot) => bot.threadId === event.threadId || bot.tasks?.some((task) => task.threadId === event.threadId));
       if (!owner) return state;
       const selection = currentTaskBot(owner, event.threadId).modelSelection;
+      const instance = state.instances.find((candidate) => candidate.instanceId === selection.instanceId);
+      // Keep early discoveries until the first instance snapshot can confirm capability.
       if (selection.instanceId !== event.providerInstanceId ||
-          !state.instances.find((instance) => instance.instanceId === selection.instanceId)?.capabilities?.modelVariants) return state;
+          ((state.instancesLoaded || instance) && !instance?.capabilities?.modelVariants)) return state;
       const previous = state.modelVariantSessions[event.threadId];
       if (event.type === "turn.started") {
         if (previous && (previous.turnId === event.turnId || Date.parse(previous.startedAt) > Date.parse(event.createdAt))) return state;
@@ -1798,8 +1809,9 @@ export const initialState: AppState = {
   transcriptGeneration: {},
   bots: [],
   groups: [],
-  sections: [],
+  sections: [], departmentMeta: EMPTY_DEPARTMENT_META,
   instances: [],
+  instancesLoaded: false,
   config: null,
   liveCall: null,
   liveCallVersion: 0,
@@ -2009,16 +2021,11 @@ export async function loadSnapshotBoundary<Key extends string>(
   peripherals: readonly PeripheralSnapshotLoad<Key>[],
   onPeripheralFailure: (part: PeripheralSnapshotLoad<Key>, error: Error) => void,
 ): Promise<boolean> {
-  const [chat, ...settledPeripherals] = await Promise.allSettled([
-    loadChat(),
-    ...peripherals.map((part) => part.load()),
-  ]);
-  settledPeripherals.forEach((result, index) => {
-    if (result.status === "rejected") {
-      onPeripheralFailure(peripherals[index]!, normalizeSnapshotFailure(result.reason));
-    }
-  });
-  return chat.status === "fulfilled";
+  const chat = Promise.resolve().then(loadChat);
+  for (const part of peripherals) {
+    void Promise.resolve().then(part.load).catch((error) => onPeripheralFailure(part, normalizeSnapshotFailure(error)));
+  }
+  return chat.then(() => true, () => false);
 }
 
 export function runtimeFrameAction(event: RuntimeEvent): Action | null {
@@ -2833,29 +2840,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     type PeripheralKey = "instances" | "config" | "routines" | "webhooks" | "notifications";
     type PeripheralPart = {
       key: PeripheralKey;
-      request: () => Promise<() => void>;
+      request: () => Promise<(updates: readonly Action[]) => void>;
     };
     type PeripheralRefresh = {
       attempt: number;
       generation: number;
       timer: ReturnType<typeof setTimeout> | null;
       version: number;
+      updates: Action[] | null;
     };
     const peripheralRefresh = new Map<PeripheralKey, PeripheralRefresh>();
     const refreshState = (key: PeripheralKey) => {
       let current = peripheralRefresh.get(key);
       if (!current) {
-        current = { attempt: 0, generation: 0, timer: null, version: 0 };
+        current = { attempt: 0, generation: 0, timer: null, version: 0, updates: null };
         peripheralRefresh.set(key, current);
       }
       return current;
     };
+    const applyPeripheralSnapshot = (snapshot: Action, updates: readonly Action[]) =>
+      rawDispatch(updates.length ? { type: "peripheralSnapshot", snapshot, updates } : snapshot);
     const peripheralParts: PeripheralPart[] = [
       {
         key: "instances",
         request: async () => {
           const answer = await unlessRefused<{ instances: InstanceInfo[] } | null>("/api/instances", async () => snapshotArrays<{ instances: InstanceInfo[] }>(await api("/api/instances"), "instances"), null);
-          return () => { if (answer && !sameJson(store.getState().instances, answer.instances)) rawDispatch({ type: "instances", instances: answer.instances }); };
+          return () => {
+            const { instances, instancesLoaded } = store.getState();
+            if (answer && (!instancesLoaded || !sameJson(instances, answer.instances))) rawDispatch({ type: "instances", instances: answer.instances });
+          };
         },
       },
       {
@@ -2869,22 +2882,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         key: "routines",
         request: async () => {
           const since = Date.now() - ROUTINE_RUNS_WINDOW_MS, answer = await api(`/api/routines?since=${since}`), { routines, runs } = snapshotArrays(answer, "routines", "runs");
-          return () => rawDispatch({ type: "routinesHydrated", routines, runs, since, runLimits: answer.runLimits });
+          return updates => applyPeripheralSnapshot({ type: "routinesHydrated", routines, runs, since, runLimits: answer.runLimits }, updates);
         },
       },
       {
         key: "notifications",
         request: async () => {
           const { notifications } = await api("/api/notifications");
-          return () => rawDispatch({ type: "notificationsHydrated", notifications: Array.isArray(notifications) ? notifications : [] });
+          return updates => applyPeripheralSnapshot({ type: "notificationsHydrated", notifications: Array.isArray(notifications) ? notifications : [] }, updates);
         },
       },
       ...(window.ogb?.remoteClient?.active ? [] : [{
         key: "webhooks",
         request: async () => {
           const { webhooks, attempts, ingress } = snapshotArrays(await api("/api/webhooks"), "webhooks");
-          return () =>
-            rawDispatch({ type: "webhooksHydrated", webhooks, attempts: attempts ?? [], ingress });
+          return updates => applyPeripheralSnapshot({ type: "webhooksHydrated", webhooks, attempts: attempts ?? [], ingress }, updates);
         },
       } satisfies PeripheralPart]),
     ];
@@ -2901,13 +2913,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       refresh.attempt += 1;
       refresh.timer = setTimeout(() => {
         refresh.timer = null;
-        const retry = () => void loadPeripheral(part, true).catch((nextError) => schedulePeripheralRetry(part, nextError));
+        const retry = () => void loadPeripheral(part).catch((nextError) => schedulePeripheralRetry(part, nextError));
         // A Cloud home asleep: retry once it is awake again, never wake it for this.
         if (!cloudAsleep()) return retry();
         const stop = onCloudPower((asleep) => { if (!asleep) { stop(); if (alive) retry(); } });
       }, delay);
     };
-    const loadPeripheral = async (part: PeripheralPart, protectLiveFrames: boolean): Promise<void> => {
+    const loadPeripheral = async (part: PeripheralPart): Promise<void> => {
       const refresh = refreshState(part.key);
       if (refresh.timer) {
         clearTimeout(refresh.timer);
@@ -2915,24 +2927,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       const generation = ++refresh.generation;
       const version = refresh.version;
+      refresh.updates = part.key === "config" || part.key === "instances" ? null : [];
       try {
         const apply = await part.request();
+        if (!alive) return;
+        store.flushFrames();
         if (!alive || refresh.generation !== generation) return;
-        // A retry must never replace a live patch that arrived after its request began.
-        if (protectLiveFrames && refresh.version !== version) {
+        if (refresh.version !== version && !refresh.updates) {
           schedulePeripheralRetry(part);
           return;
         }
-        apply();
+        apply(refresh.updates ?? []);
         refresh.attempt = 0;
       } catch (error) {
         // A newer refresh owns this lane now.
         if (!alive || refresh.generation !== generation) return;
         throw normalizeSnapshotFailure(error);
+      } finally {
+        if (refresh.generation === generation) refresh.updates = null;
       }
-    };
-    const bumpPeripheralVersion = (...keys: PeripheralKey[]) => {
-      for (const key of keys) refreshState(key).version += 1;
     };
     const loadAll = async (): Promise<boolean> => {
       const navigationAtStart = selectionRevision.current;
@@ -2947,13 +2960,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         })
         .catch(() => {});
       const chat = () =>
-        readChatSnapshot(store.getState, readLastConversation() ?? undefined).then(({ bots, groups, sections, computerControl, botQueuedMessages }) => {
+        readChatSnapshot(store.getState, readLastConversation() ?? undefined).then(({ bots, groups, sections, departmentMeta, computerControl, botQueuedMessages }) => {
           if (!alive) return;
           rawDispatch({
             type: "hydrate",
             bots,
             groups: groups ?? [],
-            sections: sections ?? [],
+            sections: sections ?? [], departmentMeta,
             computerControl: computerControl ?? {},
             botQueuedMessages,
             preserveNavigation: selectionRevision.current !== navigationAtStart,
@@ -2964,7 +2977,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         });
       const peripherals = peripheralParts.map((part) => ({
         key: part.key,
-        load: () => loadPeripheral(part, false),
+        load: () => loadPeripheral(part),
       }));
       const chatReady = await loadSnapshotBoundary(chat, peripherals, (failed, error) => {
         const part = partByKey.get(failed.key);
@@ -3015,20 +3028,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
     const stopFrames = store.handleFrames((frame) => { handleFrame(frame); stateRef.current = store.getState(); });
     handleFrame = (frame) => {
-      if (frame.kind === "config") bumpPeripheralVersion("config", "instances");
-      else if (frame.kind === "routine" || frame.kind === "routine.deleted" || frame.kind === "routine.run") {
-        bumpPeripheralVersion("routines");
-      } else if (
-        frame.kind === "webhook" ||
-        frame.kind === "webhook.attempt" ||
-        frame.kind === "webhook.deleted"
-      ) {
-        bumpPeripheralVersion("webhooks");
+      if (frame.kind === "config") {
+        refreshState("config").version++;
+        refreshState("instances").version++;
+      }
+      const update = peripheralUpdate(frame);
+      if (update) {
+        const refresh = refreshState(update.key);
+        refresh.version++;
+        refresh.updates = appendPeripheralUpdate(refresh.updates, update.action);
+        rawDispatch(update.action);
+        return;
       }
       switch (frame.kind) {
-        case "sections":
-          rawDispatch({ type: "sections", sections: frame.sections });
-          break;
+        case "sections": rawDispatch({ type: "sections", sections: frame.sections }); break;
+        case "departmentMeta": rawDispatch({ type: "departmentMeta", departmentMeta: frame.departmentMeta }); break;
         case "bots.order":
           rawDispatch({ type: "botsOrdered", botIds: frame.botIds });
           break;
@@ -3088,30 +3102,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           );
           rawDispatch({ type: "notificationReceived", entry: frame.notification });
           break;
-        case "notifications.read":
-          bumpPeripheralVersion("notifications");
-          rawDispatch({ type: "notificationsRead", ids: frame.ids });
-          break;
         case "group.deleted":
           rawDispatch({ type: "groupDeleted", groupId: frame.groupId });
-          break;
-        case "routine":
-          rawDispatch({ type: "routinePatched", routine: frame.routine });
-          break;
-        case "routine.deleted":
-          rawDispatch({ type: "routineDeleted", routineId: frame.routineId });
-          break;
-        case "routine.run":
-          rawDispatch({ type: "routineRunPatched", run: frame.run });
-          break;
-        case "webhook":
-          rawDispatch({ type: "webhookPatched", webhook: frame.webhook });
-          break;
-        case "webhook.attempt":
-          rawDispatch({ type: "webhookAttempted", attempt: frame.attempt });
-          break;
-        case "webhook.deleted":
-          rawDispatch({ type: "webhookDeleted", webhookId: frame.webhookId });
           break;
         case "runtime": {
           spokenReplyStream.onRuntimeEvent(frame.event, speechOwner(stateRef.current, frame.event.threadId, stateRef.current.config?.tts?.playbackRate));
@@ -3163,7 +3155,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           {
             const instances = partByKey.get("instances");
             if (instances) {
-              void loadPeripheral(instances, true).catch((error) =>
+              void loadPeripheral(instances).catch((error) =>
                 schedulePeripheralRetry(instances, error),
               );
             }
@@ -3194,6 +3186,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       clearTimeout(hydrationFallback);
       for (const refresh of peripheralRefresh.values()) {
         if (refresh.timer) clearTimeout(refresh.timer);
+        refresh.updates = null;
       }
       stopLive(); stopFrames();
     };

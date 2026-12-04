@@ -94,11 +94,11 @@ export function nativeSkills(
 
 const PROJECT_SKILL_DIRS = [".agents/skills", "agents/skills", ".claude/skills"];
 
-/** The skills a project ships for any agent, in the folders the engine does not load by itself, from `cwd` up to the
+/** The skills a project ships for any agent, including the engine's own project folder when resolving room skills, from `cwd` up to the
  * nearest git root, or in `cwd` alone outside a repository, so a folder above the project never counts as part of it;
  * the nearer folder wins a name. None from inside `dataDir`, links followed: those folders are the app's own, and hold
  * links to the bot's own skills. None through a link that leaves the project either. */
-export function projectSkills(engine: SkillTurnEngine, options: { cwd: string; dataDir: string; home?: string; vmWorkspace?: string }): NativeSkill[] {
+export function projectSkills(engine: SkillTurnEngine, options: { cwd: string; dataDir: string; home?: string; vmWorkspace?: string; includeNative?: boolean }): NativeSkill[] {
   const dataDir = resolveThroughLinks(options.dataDir);
   const cwd = resolveThroughLinks(options.cwd);
   let mount: string | undefined;
@@ -107,7 +107,7 @@ export function projectSkills(engine: SkillTurnEngine, options: { cwd: string; d
     mount = resolve(dataDir, relative(options.dataDir, options.vmWorkspace));
     if (mount === dataDir || !isInside(mount, dataDir) || resolveThroughLinks(options.vmWorkspace) !== mount || !isInside(cwd, mount)) return [];
   } else if (isInside(cwd, dataDir)) return [];
-  const dirs = PROJECT_SKILL_DIRS.filter((dir) => dir !== ENGINE_PROJECT_DIRS[engine.driverKind]);
+  const dirs = options.includeNative ? PROJECT_SKILL_DIRS : PROJECT_SKILL_DIRS.filter((dir) => dir !== ENGINE_PROJECT_DIRS[engine.driverKind]);
   const levels = projectLevels(mount ? cwd : options.cwd, options.home ?? homedir(), mount);
   const inRepo = levels.some((level) => entryExistsWithoutFollowing(join(level, ".git")));
   const used = inRepo ? levels : levels.slice(0, 1);

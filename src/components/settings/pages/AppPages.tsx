@@ -9,7 +9,7 @@ import { AnalyticsRow } from "../../AnalyticsRow";
 import { ChatWidthRow, FontRow, SidebarToolsLayoutRow, UsageIndicatorRow } from "../../AppearanceSelectRows";
 import {
   ColorUserBubblesRow, FollowUpRow, LanguageRow, PinnedCirclesRow, ReplayTourRow, SendKeyRow, ShowThreadsRow,
-  ToolCallsRow, UniversalPinsRow, UpdatesRow,
+  ToolCallsRow, UniversalPinsRow, UpdatesRow, AutoUpdatesRow,
 } from "../../AppSettingsRows";
 import { ChromeRailRow } from "../../ChromeRailToggle";
 import { ConnectedWorkspacesSettings } from "../../ConnectedWorkspacesSettings";
@@ -48,7 +48,7 @@ export function AppPage() {
     {ctx.desktop && (
       <SettingsGroup label={t("settings.updates.title")} block="updates">
         <SettingsRows>
-          {window.ogb?.updater ? <UpdatesRow title={appVersionLine} />
+          {window.ogb?.updater ? <><UpdatesRow title={appVersionLine} /><AutoUpdatesRow /></>
             // On the app's own page with no updater (a package or store build), the version is live and says why
             // there is no button; only another place's page names This computer.
             : window.ogb?.forkDownloads ? <SettingRow title={appVersionLine}>{null}</SettingRow>
