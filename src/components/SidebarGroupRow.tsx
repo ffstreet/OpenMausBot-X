@@ -17,13 +17,16 @@ import { SIMPLE_ROW_FOCUS } from "./SidebarSimpleTop";
 import { RoomMark, StackedMauses } from "./StackedMauses";
 import { useRoomFeed } from "./room-feed/use-room-feed";
 import { groupPreview } from "./sidebar-preview";
+import { groupDisplayName } from "@/lib/group-name";
 
-export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, density, query = "", onMenu }: {
+export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, density, query = "", onMenu, onOpen }: {
   group: Group;
   viewerEmail?: string | null;
   density: SidebarDensity;
   query?: string;
   onMenu?: (menu: { groupId: string; x: number; y: number }) => void;
+  /** A default group nobody opened yet (DefaultGroupRow): what a click or New thread does. */
+  onOpen?: (newThread: boolean) => void;
 }) {
   const store = useStoreRef(), { dispatch } = store;
   const bots = useStoreSelector((s) => s.bots, sameDrawnBots), instances = useStoreSelector((s) => s.instances);
@@ -46,20 +49,20 @@ export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, d
   const last = group.messages.at(-1);
   const historyBot = group.historyArchive ? group.tasks?.find((task) => task.threadId === group.threadId)?.conversationMove?.botName : undefined;
   const historyLabel = historyBot ? t("sidebar.history.withBot", { name: historyBot }) : t("sidebar.section.deletedBotHistory");
-  const iconLabel = group.historyArchive ? `${group.name} · ${historyLabel}` : group.name;
+  const iconLabel = group.historyArchive ? `${groupDisplayName(group)} · ${historyLabel}` : groupDisplayName(group);
   return (
     <>
     <div className={cn("group relative", railTile && "mx-auto w-[54px]")}>
     <button
       data-sidebar-group-row={group.id}
       aria-current={selected && !expanded ? "page" : undefined}
-      onClick={() => openRoomRow(dispatch, group, store.state(), viewerEmail)}
-      onContextMenu={onMenu && ((e) => {
+      onClick={() => (onOpen ? onOpen(false) : openRoomRow(dispatch, group, store.state(), viewerEmail))}
+      onContextMenu={onMenu && !onOpen && ((e) => {
         e.preventDefault();
         onMenu({ groupId: group.id, x: e.clientX, y: e.clientY });
       })}
       // The ContextMenu key's native event carries no useful coordinates.
-      onKeyDown={onMenu && ((e) => {
+      onKeyDown={onMenu && !onOpen && ((e) => {
         if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
         e.preventDefault();
         const rect = e.currentTarget.getBoundingClientRect();
@@ -77,7 +80,7 @@ export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, d
       {group.historyArchive ? <Archive aria-hidden="true" size={simpleRow || railTile ? 24 : 18} className="shrink-0 text-ink-secondary" /> : group.dm ? <StackedMauses members={members} density={railTile ? "comfortable" : density} large={simpleRow || railTile} /> : <RoomMark density={railTile ? "comfortable" : density} large={simpleRow || railTile} />}
       <div className={cn("min-w-0 flex-1", density === "icons" && "hidden")}>
         <div className={cn("flex items-baseline justify-between gap-2", simpleRow && "pr-7")}>
-          <span className="truncate text-[14px] font-medium leading-5 text-ink">{group.name}</span>
+          <span className="truncate text-[14px] font-medium leading-5 text-ink">{groupDisplayName(group)}</span>
           {advanced && selected && last && !expanded && <span className="shrink-0 text-[12px] font-medium leading-4 text-ink-secondary">{formatTime(last.at)}</span>}
           {!simpleRow && expanded && group.unread && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={t("task.unreadMany")} />}
           {simpleRow && !expanded && group.unread && <RowDot />}
@@ -92,15 +95,15 @@ export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, d
         <span className={cn("absolute size-2 rounded-full border border-panel bg-accent", railTile ? "right-1 top-1" : "bottom-1.5 right-1.5")} />
       )}
     </button>
-    {!group.dm && density !== "icons" && hasThreadList && <button type="button" aria-label={t(expanded ? "task.collapseNamed" : "task.expandNamed", { name: group.name })} aria-expanded={expanded}
+    {!group.dm && density !== "icons" && hasThreadList && <button type="button" aria-label={t(expanded ? "task.collapseNamed" : "task.expandNamed", { name: groupDisplayName(group) })} aria-expanded={expanded}
       onClick={() => setThreadsOpen((open) => !open)} className="absolute left-0.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-ink-secondary outline-none hover:text-ink focus-visible:ring-1 focus-visible:ring-accent/60">
       <ChevronRight aria-hidden="true" size={12} className={cn("transition-transform", expanded && "rotate-90")} />
     </button>}
     {!group.historyArchive && !group.dm && density !== "icons" && <button type="button" disabled={roomBusy && !feed} aria-label={t("task.newShort")} title={t(roomBusy && !feed ? "task.newBusy" : "task.newShort")}
-      onClick={() => { setThreadsOpen(true); dispatch({ type: "newGroupTask", groupId: group.id }); }}
+      onClick={() => { if (onOpen) return onOpen(true); setThreadsOpen(true); dispatch({ type: "newGroupTask", groupId: group.id }); }}
       className="pointer-events-none absolute right-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded text-ink-secondary opacity-0 hover:bg-raised hover:text-ink disabled:opacity-40 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 max-md:pointer-events-auto max-md:opacity-70 touch:pointer-events-auto touch:opacity-70 touch:disabled:opacity-40"><Plus size={16} /></button>}
     </div>
-    {expanded && <GroupThreadList group={group} selected={selected} query={group.name.toLowerCase().includes(query.toLowerCase()) ? "" : query} />}
+    {expanded && <GroupThreadList group={group} selected={selected} query={groupDisplayName(group).toLowerCase().includes(query.toLowerCase()) ? "" : query} />}
     </>
   );
 });
