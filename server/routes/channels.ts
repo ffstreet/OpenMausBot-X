@@ -21,7 +21,7 @@ import type { RoomThreadCloser, RoomThreadOwner, RoomThreadSummariesResponse } f
 import { messageTextRefusal } from "../message-text.ts";
 import { editableRoomMessage } from "../../shared/room-message-edit.ts";
 import { splitTranscriptAttachments } from "../../src/lib/composer-attachments.ts";
-import { splitTranscriptCitations } from "../../src/lib/citations.ts";
+import { splitTranscriptCitations } from "../../shared/citations.ts";
 import { prepareRoomPointed, roomPickBots, type RoomPick } from "../room-pointed.ts";
 import { refusalBody } from "../user-errors.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";

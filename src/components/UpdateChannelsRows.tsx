@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-import type { ForkDownloadView } from "../../electron/fork-downloads.mjs";
+import type { ForkDownloadView } from "../../shared/fork-downloads.ts";
 import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
 import {

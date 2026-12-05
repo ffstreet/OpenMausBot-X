@@ -566,8 +566,8 @@ const __APP_VERSION__: string;
       };
       /** This Mac's manual OpenMausBot-X update download. */
       forkDownloads?: {
-        state(): Promise<import("../../electron/fork-downloads.mjs").ForkDownloadView>;
-        command(action: "start" | "pause" | "resume" | "reveal", version?: string): Promise<import("../../electron/fork-downloads.mjs").ForkDownloadView>;
+        state(): Promise<import("../../shared/fork-downloads.ts").ForkDownloadView>;
+        command(action: "start" | "pause" | "resume" | "reveal", version?: string): Promise<import("../../shared/fork-downloads.ts").ForkDownloadView>;
       };
       /** Update all on Settings → Devices, this computer's own page only (electron/update-all.mjs). `survey(fresh)`: each
        * saved server's own answer, `fresh` skipping its hour-long cache. `start` takes saved-server ids; main finds their

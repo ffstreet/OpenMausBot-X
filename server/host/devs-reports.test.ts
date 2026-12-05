@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { citationAttachment, createCitationTextSelector } from "../../src/lib/citations.ts";
+import { citationAttachment, createCitationTextSelector } from "../../shared/citations.ts";
 import { composeMessage, pasteAttachment } from "../../src/lib/composer-attachments.ts";
 import "../server-line-packs.ts";
 import type { DevsReportPayload } from "../devs-report.ts";

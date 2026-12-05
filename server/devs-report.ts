@@ -1,7 +1,7 @@
 // What one @devs report carries to the MausBot team's endpoint (POST /api/bug-reports on the Cloud origin): the person's
 // message, the bot's summary when it wrote one, and facts the server gathers itself. Never the conversation, never a
 // file. Everything passes redactReportText, and every field stays inside the endpoint's limits.
-import { withoutCitationMarkers } from "../src/lib/citations.ts";
+import { withoutCitationMarkers } from "../shared/citations.ts";
 import { isSecretName, mask, redactSecretsInText } from "./redact.ts";
 import { clip, oneLine } from "./host/text-clip.ts";
 

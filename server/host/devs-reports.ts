@@ -20,7 +20,7 @@ import { tagsDevs, withoutDevsTags } from "../../shared/devs-mention.ts";
 import { versionAtLeast, type BugReportStatus } from "../../shared/devs-report-status.ts";
 import { failedTurnCause } from "../../shared/failed-turn.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
-import { splitTranscriptCitations } from "../../src/lib/citations.ts";
+import { splitTranscriptCitations } from "../../shared/citations.ts";
 import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from "../../src/lib/composer-attachments.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { startDueTimer } from "../due-timer.ts";

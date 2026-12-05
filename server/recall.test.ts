@@ -1,6 +1,6 @@
 import { rmSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { citationAttachment, serializeCitation } from "../src/lib/citations.ts";
+import { citationAttachment, serializeCitation } from "../shared/citations.ts";
 
 import { DATA_DIR } from "./config.ts";
 import { closeMessageDb, recallMatchTerm, recallTerms } from "./message-db.ts";

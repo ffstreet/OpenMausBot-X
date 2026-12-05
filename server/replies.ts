@@ -1,6 +1,6 @@
 import { reactionAnswer } from "../shared/reactions.ts";
 import type { WidgetAction } from "../shared/widget.ts";
-import { withoutCitationMarkers } from "../src/lib/citations.ts";
+import { withoutCitationMarkers } from "../shared/citations.ts";
 import { contextText } from "./delta-context.ts";
 import { CARD_RECORDS_SOURCE, cardRecords, SETTINGS_CARD_RECORDS_SOURCE, SETUP_RECORDS_SOURCE } from "./records-block.ts";
 import type { Message } from "./store.ts";

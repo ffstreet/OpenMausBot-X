@@ -1,6 +1,6 @@
 // What a resumed provider session has not received yet. Whenever the record cannot say what the session holds, the turn replays.
 
-import { withoutCitationMarkers } from "../src/lib/citations.ts";
+import { withoutCitationMarkers } from "../shared/citations.ts";
 import type { RuntimeEvent } from "./contracts.ts";
 import type { Message } from "./store.ts";
 

@@ -1,4 +1,4 @@
-import { withoutCitationMarkers } from "../src/lib/citations.ts";
+import { withoutCitationMarkers } from "../shared/citations.ts";
 import type { DriverKind } from "./contracts.ts";
 import { replaysTranscriptNatively } from "./runtime/capabilities.ts";
 
