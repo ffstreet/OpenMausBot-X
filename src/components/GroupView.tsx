@@ -83,7 +83,7 @@ import { dayLabel, localDay, transcriptLookups } from "@/lib/transcript-derivati
 import { roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
 import { RoomQueueList } from "./RoomQueueList";
 import { JumpToLatestButton } from "./JumpToLatestButton";
-import { HandoffChip } from "./HandoffReply"; import { TeammateChip } from "./TeammateChip"; import { useTeammates } from "@/state/team-people";
+import { HandoffChip } from "./HandoffReply"; import { TeammateChip } from "./TeammateChip"; import { RefusedHandoffChip } from "./RefusedHandoffChip"; import { useTeammates } from "@/state/team-people";
 import { RoomWorkingFolder } from "./RoomWorkingFolder";
 import { RoomBulletin } from "./RoomBulletin";
 import { RoomHeader } from "./RoomHeader";
@@ -95,7 +95,7 @@ export const RoomToolChip = memo(function RoomToolChip({ message, roomId, thread
   const bots = useStoreSelector((s) => s.bots), instances = useStoreSelector((s) => s.instances), dispatch = useStoreDispatch(), store = useStoreRef();
   const tool = message.tool;
   if (!tool) return null;
-  if (message.threadRef) return <ThreadChip message={message} threadId={threadId} />; if (message.relay) return <TeammateChip message={message} />;
+  if (message.threadRef) return <ThreadChip message={message} threadId={threadId} />; if (message.relay) return <TeammateChip message={message} />; if (message.handoffRefused) return <RefusedHandoffChip message={message} />;
   if (failedTurnCause(tool.name) !== null) {
     return <FailedTurnRow tool={tool} engine={botEngine(bots.find((b) => b.id === message.from?.botId), instances)} botId={message.from?.botId} messageAt={message.at} />;
   }
@@ -509,12 +509,11 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
 
   return (
     <main data-look="chat" className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
-      <ChatBackdrop /><GroupCallOverlay group={group} members={members} />
+      <ChatBackdrop />
       {membersOpen && !remoteClient && !group.dm && (
         <ManageMembersPanel group={group} onClose={closeMembers} triggerRef={membersTriggerRef} />
       )}
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
-      {/* z-[25]: below the GroupCallOverlay (z-30). */}
       <GlassBar edge="top" fade={!advancedMode && !remoteClient} className="z-[25]">
       {!bare && <RoomHeader
         group={group}
@@ -642,6 +641,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
                 />
               }
               visible={presenceVisible} threadId={group.threadId}
+              stepCount={advancedMode ? live.toolSteps : undefined}
               phrases={activity?.phrases}
               phase={activity?.phase}
               size={activity?.size} hover={activity?.hover} quiet={live.status && "quiet" in live.status ? live.status.quiet : undefined}
@@ -675,6 +675,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
       )}
 
       <div ref={composerDockRef} className="absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
+      <GroupCallOverlay group={group} members={members} />
       <RoomComposer
         key={group.threadId}
         group={group}

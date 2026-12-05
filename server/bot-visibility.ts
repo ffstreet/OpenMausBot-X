@@ -294,7 +294,7 @@ export class VisibleSet {
     const members = group.memberIds.filter((member) => this.bots.has(member));
     const holdsHistory = group.tasks?.some((task) => task.conversationMove) === true;
     const memberMatch = group.crossDepartment ? members.some((member) => this.bot(member)) : members.every((member) => this.bot(member));
-    if (members.length === 0 && !(group.memberIds.length === 0 && holdsHistory)) return false;
+    if (members.length === 0 && !(group.memberIds.length === 0 && (holdsHistory || group.defaultKind === "team"))) return false;
     if (members.length > 0 && !memberMatch) return false;
     // A department's own group is its people's: they see every bot in it, whatever the room's older floor says.
     return viewerSees(this.viewer, group.audienceFloor) || (group.defaultKind === "department" && this.department?.member(this.viewer.email, group.section) === true);

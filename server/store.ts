@@ -16,14 +16,14 @@ import * as mdb from "./message-db.ts";
 import { persistMessageFolders } from "./message-db-file-folders.ts";
 import { forgetBotMemoryJournal, journalFile } from "./memory-journal.ts";
 import { runCommand, type Command } from "./commands.ts";
-import { workspaceDir } from "./workspace.ts";
+import { workspaceDir } from "./workspace.ts"; import { taskIn } from "./thread-lookup.ts";
 import type { Destination } from "./surface.ts";
 import { newId, type ModelSelection } from "./contracts.ts";
 import { pickBotName } from "./names.ts";
 import { rotationColor } from "./bot-look.ts";
 import { redactBotAuthored } from "./message-redaction.ts";
 import { AVATAR_FOCUS_CENTER, AVATAR_ZOOM_MIN, botAvatarProfile, clampAvatarFocus, clampAvatarZoom } from "../shared/bot-avatar.ts";
-import { approvalModeFor, isApprovalMode, modelSwitchNeedsAsk, threadApproval, type ApprovalMode } from "../shared/approval-mode.ts";
+import { approvalModeFor, botLevelOnItsEngine, isApprovalMode, modelSwitchNeedsAsk, threadApproval, type ApprovalMode } from "../shared/approval-mode.ts";
 import { lastChangeRequestUrl } from "../shared/thread-link.ts";
 import { REMOVED_COMPUTER_DRIVER, type ComputerEngineMove } from "./computer-engine-removal.ts";
 import type { TeamSetupRequest, TeamSetupResult } from "../shared/team-setup.ts";
@@ -575,8 +575,8 @@ export class Store {
     if (botsDirty) this.saveBots();
   }
 
-  private commitBotChange(bot: BotRecord, action: string, change: () => void, onRollback?: () => void, bookkeeping: boolean | "later" = false) {
-    commitRegistryChange(bot, "bots.json", action, () => this.saveBotThread(bot.id, undefined, bookkeeping === "later" ? "later" : bookkeeping ? "pass" : "now"), change, onRollback);
+  private commitBotChange(bot: BotRecord, action: string, change: () => void, onRollback?: () => void, bookkeeping: boolean | "later" = false, touchedTask?: TaskRecord) {
+    commitRegistryChange(bot, "bots.json", action, () => this.saveBotThread(bot.id, touchedTask?.threadId, bookkeeping === "later" ? "later" : bookkeeping ? "pass" : "now"), change, onRollback, touchedTask);
   }
 
   private commitGroupChange(group: GroupRecord, action: string, change: () => void) {
@@ -1156,7 +1156,7 @@ export class Store {
     return pruned;
   }
 
-  branchMessage(threadId: string, sourceId: string, text: string, sendId?: string, sender?: Message["sender"], dataContext?: Message["dataContext"], from?: Pick<Message, "via" | "apiAsOwner" | "channelMode">): Message | null {
+  branchMessage(threadId: string, sourceId: string, text: string, sendId?: string, sender?: Message["sender"], dataContext?: Message["dataContext"], from?: Pick<Message, "via" | "apiAsOwner" | "attachments" | "channelMode">): Message | null {
     const t = this.thread(threadId);
     const source = t.messages.find((m) => m.id === sourceId);
     if (!source) return null;
@@ -1834,7 +1834,7 @@ export class Store {
     const bot = this.botByThread(threadId);
     const task = bot ? this.taskByThread(bot.id, threadId) : undefined;
     if (!bot || !task || task.cwd === undefined) return false;
-    this.commitBotChange(bot, "the thread's folder", () => { delete task.cwd; });
+    this.commitBotChange(bot, "the thread's folder", () => { delete task.cwd; }, undefined, false, task);
     this.emit({ type: "bot", botId: bot.id });
     return true;
   }
@@ -1845,20 +1845,20 @@ export class Store {
     if (!bot || !task) return null;
     if (opts.privateOnly && task.cwd === undefined) {
       const cwd = fallbackCwd ?? null;
-      this.commitBotChange(bot, "the thread's folder", () => { task.cwd = cwd; });
+      this.commitBotChange(bot, "the thread's folder", () => { task.cwd = cwd; }, undefined, false, task);
       this.emit({ type: "bot", botId, threadId });
       return cwd;
     }
     if (opts.none) {
       if (task.cwd !== null) {
-        this.commitBotChange(bot, "the thread's folder", () => { task.cwd = null; });
+        this.commitBotChange(bot, "the thread's folder", () => { task.cwd = null; }, undefined, false, task);
         this.emit({ type: "bot", botId, threadId });
       }
       return null;
     }
     if (task.cwd !== undefined) return task.cwd;
     const cwd = Object.keys(task.resumeCursors).length === 0 ? (bot.cwd ?? fallbackCwd ?? null) : null;
-    this.commitBotChange(bot, "the thread's folder", () => { task.cwd = cwd; });
+    this.commitBotChange(bot, "the thread's folder", () => { task.cwd = cwd; }, undefined, false, task);
     this.emit({ type: "bot", botId, threadId });
     return cwd;
   }
@@ -1967,7 +1967,7 @@ export class Store {
   }
 
   taskByThread(botId: string, threadId: string): TaskRecord | undefined {
-    return this.own(botId)?.tasks?.find((t) => t.threadId === threadId);
+    return taskIn(this.own(botId)?.tasks, threadId);
   }
 
   workThread(botId: string, fromBotId: string, fromThreadId: string, roomLane = false, also: (task: TaskRecord) => boolean = () => true): TaskRecord | undefined {
@@ -2010,7 +2010,7 @@ export class Store {
       if (task.routineRunId) task.unread = false;
       if (bot.threadId === threadId) this.mirrorActiveTask(bot, task);
       bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
-    }, revocation && (() => Object.assign(task, revocation)), touchesPermissions(patch) ? false : deferrablePatch(patch, options.turnEnd) && !(task.snoozedUntil === 0 && patch.unread === true) ? "later" : true);
+    }, revocation && (() => Object.assign(task, revocation)), touchesPermissions(patch) ? false : deferrablePatch(patch, options.turnEnd) && !(task.snoozedUntil === 0 && patch.unread === true) ? "later" : true, task);
     this.emit({ type: "bot", botId, threadId });
     return task;
   }
@@ -2064,7 +2064,7 @@ export class Store {
     const patches = bot.tasks.map((task): Partial<TaskRecord> | null => !listed.has(task.threadId) || task.modelSelection === undefined ? null : {
       ...reset(task.modelSelection, bot.modelSelection),
       modelSelection: undefined,
-      ...(this.switchNeedsAsk(botId, task.threadId, task.modelSelection, bot.modelSelection) ? structuredClone(ASK_NOW) : {}),
+      ...(this.switchNeedsAsk(botId, task.threadId, task.modelSelection, bot.modelSelection) ? botLevelOnItsEngine(bot, this.driverKindOf(bot.modelSelection.instanceId)) ?? structuredClone(ASK_NOW) : {}),
     });
     const moved = bot.tasks.filter((_, index) => patches[index]).map((task) => task.threadId);
     if (!moved.length) return [];
@@ -2148,7 +2148,7 @@ export class Store {
     const bot = this.own(botId);
     const task = this.taskByThread(botId, threadId);
     if (!bot || !task) return null;
-    this.commitBotChange(bot, "who opened the thread", () => { task.openedBy = structuredClone(openedBy); });
+    this.commitBotChange(bot, "who opened the thread", () => { task.openedBy = structuredClone(openedBy); }, undefined, false, task);
     this.emit({ type: "bot", botId });
     return task;
   }
@@ -2170,7 +2170,7 @@ export class Store {
     this.commitBotChange(bot, "who closed the thread", () => {
       if (closedBy) task.closedBy = structuredClone(closedBy);
       else delete task.closedBy;
-    });
+    }, undefined, false, task);
     this.emit({ type: "bot", botId, threadId, closedByChanged: true });
     return task;
   }
@@ -2179,7 +2179,7 @@ export class Store {
     const bot = this.own(botId);
     const task = bot?.tasks?.find((t) => t.threadId === threadId);
     if (!bot || !task) return null;
-    this.commitBotChange(bot, "the thread switch", () => this.mirrorActiveTask(bot, task));
+    this.commitBotChange(bot, "the thread switch", () => this.mirrorActiveTask(bot, task), undefined, false, task);
     this.emit({ type: "bot", botId });
     return bot;
   }
@@ -2195,7 +2195,7 @@ export class Store {
     this.commitBotChange(bot, "the thread's title", () => {
       task.title = title;
       Object.assign(task, { titleFromFirstMessage: true, titleMode: "automatic" });
-    }, undefined, true);
+    }, undefined, true, task);
     this.emit({ type: "bot", botId });
     return task;
   }
