@@ -103,8 +103,19 @@ describe("the button's state", () => {
     expect(status({ facts: { ...runner, writable: false } }).mode).toBe("command");
     const npm: UpdateCheck = { ...available, install: "npm", command: "npm install -g openmausbot@0.1.151", restart: true };
     expect(status({ install: "npm", check: npm })).toMatchObject({ mode: "command", command: "npm install -g openmausbot@0.1.151" });
-    // A runner's files somewhere else than a container are never the button: npm and Podman get their commands.
     expect(status({ install: "podman", check: { ...available, install: "podman", command: undefined } })).toMatchObject({ mode: "command" });
+  });
+
+  it("offers the native runner only for an eligible server using its release repository", () => {
+    const native = parseRunner("layout=native\ndir=/opt/omb\nrepo=ffstreet/OpenMausBot-X\nrelease=yes\n");
+    const facts = { ...runner, runner: native };
+    const check = { ...available, latest: "0.1.195-x1" };
+    expect(status({ install: "unknown", check, facts, nativeRepo: "ffstreet/openmausbot-x" }))
+      .toMatchObject({ mode: "button", latest: "0.1.195-x1" });
+    expect(status({ install: "unknown", check, facts })).toMatchObject({ mode: "command" });
+    expect(status({ install: "unknown", check, facts, nativeRepo: "elsewhere/omb" })).toMatchObject({ mode: "command" });
+    expect(status({ install: "docker", check, facts, nativeRepo: "ffstreet/OpenMausBot-X" })).toMatchObject({ mode: "command" });
+    expect(parseRun("run=7\nstate=done\nresult=updated\nat=1\nversion=0.1.195-x1\n")).toMatchObject({ version: "0.1.195-x1" });
   });
 
   it("never shows anything for this computer's app or a Cloud we run", () => {

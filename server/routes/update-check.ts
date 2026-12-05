@@ -66,16 +66,19 @@ export function updateRouteDeps(where: {
   const install = installKind({ ...where, serverRoot: SERVER_ROOT });
   const channel = updateChannel();
   const sources = updateSources();
+  const forkRepo = forkUpdateRepo();
+  const forkPrerelease = forkIncludePrerelease();
   const check = createUpdateChecker({
     current: serverVersion(),
     install,
     channel,
     sources,
-    forkRepo: forkUpdateRepo(),
-    includeForkPrerelease: forkIncludePrerelease(),
+    forkRepo,
+    includeForkPrerelease: forkPrerelease,
   });
   const dir = process.env[SERVER_UPDATE_DIR_ENV]?.trim() || (install === "docker" ? SERVER_UPDATE_DIR : undefined);
   const followsOfficialStable = channel === "stable" && sources.length === 1 && sources[0] === "official";
-  const server = createServerUpdater({ dir, dataDir: where.dataDir, install, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable: followsOfficialStable });
+  const nativeRepo = sources.length === 1 && sources[0] === "fork" && !forkPrerelease ? forkRepo : undefined;
+  const server = createServerUpdater({ dir, dataDir: where.dataDir, install, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable: followsOfficialStable, nativeRepo });
   return { check, server, actor: where.actor };
 }

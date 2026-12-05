@@ -1,0 +1,470 @@
+#!/usr/bin/python3 -I
+"""Update a Linux systemd installation with an /opt/.../current release symlink."""
+
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import sqlite3
+import stat
+import subprocess
+import tarfile
+import tempfile
+import time
+import uuid
+
+RELEASE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-x([1-9][0-9]*)")
+REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+DBS = ("messages.db", "runtime.db", "bursts.db")
+EXCLUDES = ("/tools/", "/native/", "/duckdb-extensions/", "*.sock")
+PATH = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
+
+
+class Refusal(RuntimeError):
+    def __init__(self, message, result="refused"):
+        super().__init__(message)
+        self.result = result
+
+
+def run(*args, capture=False, timeout=60):
+    return subprocess.run(args, env=PATH, check=True, text=True, timeout=timeout,
+                          capture_output=capture).stdout
+
+
+def version_key(value):
+    match = RELEASE.fullmatch(value)
+    if not match:
+        raise Refusal("Expected a numbered fork release.")
+    return tuple(map(int, match.groups()))
+
+
+def package_version(directory):
+    if directory.is_symlink():
+        raise Refusal("Release directories must be physical.")
+    package = json.loads((directory / "package.json").read_text())
+    if package["name"] != "openmausbot" or not (directory / "cli.js").is_file():
+        raise Refusal("The package is missing the OpenMausBot CLI.")
+    version_key(package["version"])
+    return package["version"]
+
+
+def root_directory(path):
+    for parent in (path, *path.parents):
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise Refusal(f"Expected a root-owned directory at {parent}.", "unsafe")
+
+
+def private_file(path):
+    root_directory(path.parent)
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+        raise Refusal(f"Expected a private root-owned file at {path}.", "unsafe")
+    return path.read_text()
+
+
+def absolute_path(value):
+    if not re.fullmatch(r"/[A-Za-z0-9/._-]+", value):
+        raise Refusal("Expected an absolute deployment path.")
+    path = Path(value)
+    if ".." in path.parts or path == Path("/"):
+        raise Refusal("Invalid deployment path.")
+    return path
+
+
+def atomic_text(path, value, mode=0o600):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as out:
+        stage = Path(out.name)
+        try:
+            out.write(value)
+            out.flush()
+            os.fchmod(out.fileno(), mode)
+            os.fsync(out.fileno())
+            stage.replace(path)
+        finally:
+            stage.unlink(missing_ok=True)
+
+
+def download(url, output, max_bytes, timeout=30):
+    run("curl", "--disable", "--fail", "--silent", "--show-error", "--location",
+        "--proto", "=https", "--proto-redir", "=https", "--max-time", str(timeout),
+        "--max-filesize", str(max_bytes), "--output", output, url, timeout=timeout + 5)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+class Updater:
+    def __init__(self, instance):
+        self.instance = instance
+        self.state = Path("/var/lib/openmausbot-native-update") / instance
+        config = Path("/etc/openmausbot-native-update") / f"{instance}.json"
+        cfg = json.loads(private_file(config))
+        self.root = absolute_path(cfg["releaseRoot"])
+        self.versions = self.root / "versions"
+        self.current = self.root / "current"
+        self.data = absolute_path(cfg["dataDir"])
+        self.backups = absolute_path(cfg["backupDir"])
+        self.token = absolute_path(cfg["tokenFile"])
+        self.lock = absolute_path(cfg["lockFile"])
+        self.unit = cfg["service"]
+        self.repo = cfg["repo"]
+        self.port = cfg["port"]
+        self.startup = cfg.get("startupSeconds", 120)
+        if not (REPO.fullmatch(self.repo) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@-]*\.service", self.unit)
+                and type(self.port) is int and 1024 <= self.port <= 65535
+                and type(self.startup) is int and 10 <= self.startup <= 240):
+            raise Refusal("Invalid systemd or release settings.")
+        private_paths = (self.state, self.versions, self.data, self.backups)
+        for path in private_paths:
+            root_directory(path)
+        if any(self.data == path or self.data in path.parents or path in self.data.parents
+               for path in (self.state, self.versions, self.backups)):
+            raise Refusal("The data, backup and deployment directories must be separate.")
+        self.request = self.state / "request" / "request"
+        self.status = self.state / "status"
+        root_directory(self.status)
+        root_directory(self.request.parent)
+        self.journal = self.state / "pending.json"
+        self.blocked = self.state / "blocked"
+
+    def property(self, name):
+        return run("systemctl", "show", self.unit, f"--property={name}", "--value", capture=True).strip()
+
+    def service(self, action):
+        run("systemctl", action, self.unit, timeout=120)
+
+    def running_release(self):
+        old = self.current.resolve(strict=True)
+        if not self.current.is_symlink() or old.parent != self.versions or package_version(old) != old.name:
+            raise Refusal("The current symlink does not name a versioned installation.")
+        command = self.property("ExecStart")
+        if f" {self.current}/cli.js serve " not in command or self.property("KillMode") != "control-group":
+            raise Refusal("The application service does not match the configured installation.")
+        return old
+
+    def request_json(self, path):
+        token_value = private_file(self.token).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.~-]{20,512}", token_value):
+            raise Refusal("Invalid service authorization.")
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.request("GET", path, headers={
+                "Authorization": f"Bearer {token_value}",
+                "Accept": "application/json", "Sec-Fetch-Dest": "empty",
+            })
+            response = connection.getresponse()
+            if response.status != 200 or "application/json" not in response.getheader("Content-Type", ""):
+                raise Refusal(f"The local server refused {path} ({response.status}).")
+            return json.loads(response.read(32 * 1024**2))
+        finally:
+            connection.close()
+
+    def healthy(self, version):
+        health = self.request_json("/api/health")
+        if (health.get("app") != "openmausbot" or health.get("version") != version
+                or health.get("static") is not True or health.get("doctor", {}).get("problems")):
+            return False
+        group = self.property("ControlGroup")
+        pid = health.get("pid")
+        if not group or type(pid) is not int or pid < 1:
+            return False
+        return f"0::{group}" in Path(f"/proc/{pid}/cgroup").read_text().splitlines()
+
+    def wait_healthy(self, version):
+        deadline = time.monotonic() + self.startup
+        consecutive = 0
+        while time.monotonic() < deadline:
+            try:
+                consecutive = consecutive + 1 if self.healthy(version) else 0
+                if consecutive == 3:
+                    return
+            except (OSError, ValueError, Refusal, http.client.HTTPException):
+                consecutive = 0
+            time.sleep(2)
+        raise Refusal(f"Version {version} did not become healthy.", "failed")
+
+    def ensure_idle(self):
+        update = self.request_json("/api/updates/server")
+        if update["activeTurns"] != 0:
+            raise Refusal("A bot turn is in progress.", "busy")
+        backup = self.request_json("/api/workspace-backup/status")
+        if backup["busy"] or backup["pendingRestore"]:
+            raise Refusal("A workspace backup or restore is in progress.", "busy")
+        bots = self.request_json("/api/bots?messages=0&tail=0")
+        automation = self.request_json("/api/routines")
+        if (bots["botQueuedMessages"] or any(bot.get("busy") or bot.get("working") or bot.get("activeTurn")
+                                             for bot in bots["bots"])
+                or any(group.get("busyBotId") or group.get("running") or group.get("queuedMessages")
+                       for group in bots["groups"])
+                or any(item.get("status") in ("running", "queued") for item in automation["runs"])):
+            raise Refusal("The application is processing work.", "busy")
+        with contextlib.closing(sqlite3.connect((self.data / "runtime.db").as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("SELECT 1 FROM assignments WHERE status IN ('running','queued') LIMIT 1").fetchone():
+                raise Refusal("A work assignment is in progress.", "busy")
+
+    def find_release(self, stage):
+        metadata = stage / "release.json"
+        download(f"https://api.github.com/repos/{self.repo}/releases/latest", metadata, 2_000_000)
+        release = json.loads(metadata.read_text())
+        version = release["tag_name"].removeprefix("v")
+        if release["draft"] or release["prerelease"] or release["tag_name"] != f"v{version}":
+            raise Refusal("The repository did not return a formal fork release.")
+        version_key(version)
+        return version, {asset["name"]: asset for asset in release["assets"]}
+
+    def stage_release(self, version, assets, stage, work):
+        name = f"openmausbot-{version}-linux-x64.tgz"
+        for filename, size in ((name, 512 * 1024**2), (f"{name}.sha256", 4096)):
+            expected = assets[filename]["digest"]
+            if not re.fullmatch(r"sha256:[a-f0-9]{64}", expected or ""):
+                raise Refusal(f"GitHub did not publish a digest for {filename}.")
+            url = f"https://github.com/{self.repo}/releases/download/v{version}/{filename}"
+            download(url, stage / filename, size, timeout=180)
+            if digest(stage / filename) != expected[7:]:
+                raise Refusal(f"GitHub's digest disagrees for {filename}.")
+        sidecar = (stage / f"{name}.sha256").read_text().split()
+        if sidecar != [digest(stage / name), name]:
+            raise Refusal("The published checksum does not match the archive.")
+        with tarfile.open(stage / name, "r:gz") as archive:
+            members = archive.getmembers()
+            for member in members:
+                path = Path(member.name)
+                if path.is_absolute() or path.parts[:1] != ("package",) or ".." in path.parts:
+                    raise Refusal("The package contains an unexpected path.")
+                if not (member.isfile() or member.isdir()):
+                    raise Refusal("The package contains an unexpected file type.")
+            archive.extractall(work, members=members, filter="data")
+        if package_version(work / "package") != version:
+            raise Refusal("The staged package version does not match the release.")
+
+    def install_facts(self, version):
+        if not self.healthy(version):
+            raise Refusal("Expected a healthy server and a valid administrator session.")
+        run("systemctl", "is-active", "--quiet", f"openmausbot-native-update@{self.instance}.path")
+        atomic_text(self.status / "runner",
+                    f"layout=native\ndir={self.root}\nrepo={self.repo}\nheld=no\nrelease=yes\n", 0o644)
+        print(f"{self.unit} is ready to advertise the native updater on {version}.")
+
+    def last_run(self):
+        path = self.status / "last"
+        if not path.exists():
+            return {}
+        return dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
+
+    def report(self, number, state, version="", result=""):
+        atomic_text(self.status / "last",
+                    f"run={number}\nstate={state}\nversion={version}\n"
+                    f"at={int(time.time())}\nresult={result}\n", 0o644)
+
+    def database(self, name, folder):
+        with contextlib.closing(sqlite3.connect((folder / name).as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise Refusal(f"{name} did not pass SQLite integrity checking.", "failed")
+
+    def snapshot(self, backup, *, refresh):
+        snapshot = backup / "data"
+        snapshot.mkdir(mode=0o700, exist_ok=True)
+        files = [f"/{name}{suffix}" for name in DBS for suffix in ("", "-wal", "-shm")]
+        args = tuple(f"--exclude={item}" for item in (*EXCLUDES, *files))
+        verification = ("--checksum",) if refresh else ()
+        run("rsync", "-aHAXS", "--numeric-ids", "--delete", *verification, *args, f"{self.data}/", f"{snapshot}/", timeout=900)
+        if not refresh:
+            return
+        for name in DBS:
+            source = self.data / name
+            if not source.exists() and name == "bursts.db":
+                continue
+            with (contextlib.closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as live,
+                  contextlib.closing(sqlite3.connect(snapshot / name)) as saved):
+                live.backup(saved)
+                saved.execute("PRAGMA journal_mode=DELETE").fetchone()
+            self.database(name, snapshot)
+        mounts = self.mounts()
+        atomic_text(backup / "mounts.json", json.dumps(mounts))
+        run("sync", "-f", backup, timeout=240)
+
+    def mounts(self):
+        return sorted(
+            (mount["target"], mount["source"], mount["maj:min"])
+            for mount in json.loads(run("findmnt", "--json", "--list", "--output",
+                                        "TARGET,SOURCE,MAJ:MIN", capture=True))["filesystems"]
+            if mount["target"] == str(self.data) or mount["target"].startswith(f"{self.data}/")
+        )
+
+    def switch(self, path):
+        with tempfile.TemporaryDirectory(prefix=".switch-", dir=self.root) as temp:
+            link = Path(temp) / "current"
+            link.symlink_to(path)
+            os.replace(link, self.current)
+        run("sync", "-f", self.root, timeout=90)
+
+    def stop(self):
+        self.service("stop")
+        if self.property("ActiveState") not in ("inactive", "failed") or self.property("MainPID") != "0":
+            raise Refusal("The old process has not stopped.", "failed")
+
+    def write_journal(self, old, version, backup, applying):
+        atomic_text(self.journal, json.dumps({"old": old.name, "new": version,
+                                             "backup": backup.name, "applying": applying}))
+        run("sync", "-f", self.state, timeout=90)
+
+    def recover(self):
+        saved = json.loads(self.journal.read_text())
+        old = self.versions / saved["old"]
+        backup = self.backups / saved["backup"]
+        if (package_version(old) != old.name or backup.parent != self.backups
+                or not re.fullmatch(r"update-[a-f0-9]{32}", backup.name)):
+            raise Refusal("The recovery journal has invalid paths.", "rollback-failed")
+        if saved["applying"]:
+            self.stop()
+            snapshot = backup / "data"
+            if json.loads((backup / "mounts.json").read_text()) != [list(m) for m in self.mounts()]:
+                raise Refusal("The data mounts changed since the snapshot.", "rollback-failed")
+            root_directory(snapshot)
+            for name in DBS:
+                if (snapshot / name).is_file():
+                    self.database(name, snapshot)
+                for suffix in ("-wal", "-shm"):
+                    (self.data / f"{name}{suffix}").unlink(missing_ok=True)
+            run("rsync", "-aHAX", "--numeric-ids", "--inplace", "--delete", "--checksum",
+                *(f"--exclude={item}" for item in EXCLUDES), f"{snapshot}/", f"{self.data}/", timeout=900)
+            self.switch(old)
+            atomic_text(self.blocked, saved["new"])
+        self.service("start")
+        self.wait_healthy(old.name)
+        self.journal.unlink()
+        run("sync", "-f", self.state, timeout=90)
+        print(f"Recovered {old.name} from {backup}.")
+
+    def update(self, *, check, requested=False):
+        old = self.running_release()
+        if not check and not self.healthy(old.name):
+            raise Refusal("Expected a healthy OpenMausBot service.")
+        with (tempfile.TemporaryDirectory(prefix=".download-", dir=self.state) as download_dir,
+              tempfile.TemporaryDirectory(prefix=".stage-", dir=self.versions) as unpack_dir):
+            version, assets = self.find_release(Path(download_dir))
+            if version_key(version) <= version_key(old.name):
+                print(f"{old.name} is current for {self.repo}.")
+                return old.name
+            if requested and self.request_json("/api/updates/server").get("latest") != version:
+                raise Refusal("The website and GitHub are offering different releases. Refresh the update check.")
+            if self.blocked.exists() and self.blocked.read_text().strip() == version and not check:
+                raise Refusal(f"{version} previously failed to start.", "not-retried")
+            self.stage_release(version, assets, Path(download_dir), Path(unpack_dir))
+            print(f"Verified {self.repo} {version} for Linux x86_64.")
+            if check:
+                return version
+
+            target = self.versions / version
+            if target.exists() or target.is_symlink():
+                raise Refusal(f"An existing release occupies {target}; inspect it before retrying.")
+            backup = self.backups / f"update-{uuid.uuid4().hex}"
+            backup.mkdir(mode=0o700)
+            try:
+                self.snapshot(backup, refresh=False)
+                if self.running_release() != old or not self.healthy(old.name):
+                    raise Refusal("The live release changed during preparation.")
+                self.ensure_idle()
+                self.write_journal(old, version, backup, False)
+            except Exception:
+                if not self.journal.exists():
+                    shutil.rmtree(backup)
+                raise
+            self.stop()
+            self.snapshot(backup, refresh=True)
+            self.write_journal(old, version, backup, True)
+            (Path(unpack_dir) / "package").rename(target)
+            self.switch(target)
+            self.service("start")
+            self.wait_healthy(version)
+            self.journal.unlink()
+            run("sync", "-f", self.state, timeout=90)
+            print(f"Updated {old.name} to {version}. Snapshot: {backup}.")
+            return version
+
+
+def interrupt(signum, _frame):
+    raise Refusal(f"The update was interrupted ({signum}).", "failed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("instance")
+    modes = parser.add_mutually_exclusive_group(required=True)
+    for mode in ("check", "apply", "requested", "rollback", "advertise"):
+        modes.add_argument(f"--{mode}", action="store_true")
+    args = parser.parse_args()
+    if os.geteuid() != 0 or os.uname().machine != "x86_64" or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", args.instance):
+        parser.error("Run with a valid instance name as root on Linux x86_64.")
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGINT, interrupt)
+    updater = Updater(args.instance)
+    if args.requested:
+        try:
+            updater.request.unlink()
+        except FileNotFoundError:
+            return 0
+        except IsADirectoryError:
+            shutil.rmtree(updater.request)
+            raise Refusal("The update request must be a file.")
+    with os.fdopen(os.open(updater.lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "w") as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise Refusal("The deployment lock is not protected.", "unsafe")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refusal("Another host release operation holds the deployment lock.")
+        number = int(updater.last_run().get("run", "0")) + 1
+        if args.rollback:
+            updater.recover()
+            updater.report(number, "done", result="rolled-back")
+            return 0
+        if updater.journal.exists():
+            raise Refusal("An interrupted upgrade needs --rollback first.", "rollback-failed")
+        if args.advertise:
+            version = updater.running_release().name
+            updater.install_facts(version)
+            return 0
+        if args.check:
+            updater.update(check=True)
+            return 0
+        try:
+            last = updater.last_run()
+            if args.requested and int(time.time()) - int(last.get("at", "0")) < 240:
+                raise Refusal("A web request was processed recently.", "too-soon")
+            updater.report(number, "running")
+            version = updater.update(check=False, requested=args.requested)
+            updater.report(number, "done", version, "updated")
+            return 0
+        except Exception as error:
+            result = error.result if isinstance(error, Refusal) else "failed"
+            if updater.journal.exists():
+                applying = json.loads(updater.journal.read_text())["applying"]
+                try:
+                    updater.recover()
+                    if applying:
+                        result = "rolled-back"
+                except Exception as recovery_error:
+                    print(f"Recovery needs attention: {recovery_error}", flush=True)
+                    result = "rollback-failed"
+            updater.report(number, "done", result=result)
+            raise
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (Refusal, OSError, sqlite3.Error, ValueError, KeyError, subprocess.SubprocessError) as error:
+        raise SystemExit(str(error))

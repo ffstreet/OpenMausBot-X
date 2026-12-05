@@ -1,0 +1,8 @@
+[Unit]
+Description=Apply a verified OpenMausBot release (%i)
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/local/sbin/openmausbot-native-update %i --requested
+TimeoutStartSec=30min

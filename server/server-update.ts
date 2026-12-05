@@ -34,7 +34,9 @@ export type HostResult = "updated" | "rolled-back" | "rollback-failed" | ServerU
 const RESULTS: readonly HostResult[] = ["updated", "rolled-back", "rollback-failed", ...REASONS];
 
 /** `release`: the running image is labelled with a released version (false for a build of main). */
-export interface HostRunner { layout: "installer" | "compose"; dir: string; held: boolean; release: boolean }
+export type HostRunner = { dir: string; held: boolean; release: boolean } & (
+  { layout: "installer" | "compose" } | { layout: "native"; repo: string }
+);
 export interface HostRun { run: number; state: "running" | "done"; result?: HostResult; at: number; version?: string; detail?: string }
 export interface HostFacts {
   runner: HostRunner | null;
@@ -68,8 +70,12 @@ export function parseRunner(text: string | null): HostRunner | null {
   const f = fields(text);
   const layout = f.get("layout");
   const dir = f.get("dir");
-  if ((layout !== "installer" && layout !== "compose") || !dir || !/^\/[A-Za-z0-9/._-]{0,200}$/.test(dir)) return null;
-  return { layout, dir, held: f.get("held") === "yes", release: f.get("release") !== "no" };
+  if (!dir || !/^\/[A-Za-z0-9/._-]{0,200}$/.test(dir)) return null;
+  const base = { dir, held: f.get("held") === "yes", release: f.get("release") !== "no" };
+  if (layout === "installer" || layout === "compose") return { ...base, layout };
+  const repo = f.get("repo");
+  if (layout === "native" && repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return { ...base, layout, repo };
+  return null;
 }
 
 export function parseRun(text: string | null): HostRun | null {
@@ -84,7 +90,7 @@ export function parseRun(text: string | null): HostRun | null {
   const version = f.get("version");
   const detail = f.get("detail");
   return {
-    run, state, at: at * 1000, ...(state === "done" ? { result } : {}), ...(version && /^\d+\.\d+\.\d+$/.test(version) ? { version } : {}),
+    run, state, at: at * 1000, ...(state === "done" ? { result } : {}), ...(version && /^\d+\.\d+\.\d+(?:-x[1-9]\d*)?$/.test(version) ? { version } : {}),
     ...(detail && /^\/[A-Za-z0-9/._-]{0,200} [A-Za-z0-9._-]{1,64}:[A-Za-z0-9._-]{1,64} [0-7]{3,4}$/.test(detail) ? { detail } : {}),
   };
 }
@@ -149,18 +155,23 @@ export function serverUpdateStatus(input: {
   now: number;
   /** The update check follows the stable channel, as update.sh does; with OMB_UPDATE_CHANNEL=newest it does not. */
   followsStable?: boolean;
+  nativeRepo?: string;
 }): ServerUpdateStatus {
   const { install, check, facts, pending, version, now } = input;
   const base = { current: version, available: check?.available === true, ...(check?.latest ? { latest: check.latest } : {}), activeTurns: input.activeTurns };
   if (install === "desktop" || install === "managed") return { ...base, mode: "none" };
-  const runner = install === "docker" && facts.writable ? facts.runner : null;
+  const runner = facts.writable ? facts.runner : null;
   const run = runOf(pending, facts.last, version, now);
   const retryAt = pending && now - pending.at < REQUEST_GAP_MS ? pending.at + REQUEST_GAP_MS : undefined;
   const extra = { ...(run ? { run } : {}), ...(retryAt ? { retryAt } : {}) };
-  if (runner && !runner.release) {
+  if (runner?.layout === "native" && (install === "unknown" || install === "npm") &&
+      runner.repo.toLowerCase() === input.nativeRepo?.toLowerCase()) {
+    return { ...base, ...extra, mode: runner.held ? "held" : runner.release ? "button" : "command" };
+  }
+  if (install === "docker" && runner && runner.layout !== "native" && !runner.release) {
     return { ...base, ...extra, mode: "command", why: "unreleased", command: `cd ${runner.dir} && sudo ./update.sh` };
   }
-  if (runner && input.followsStable !== false) {
+  if (install === "docker" && runner && runner.layout !== "native" && input.followsStable !== false) {
     const own = {
       command: `cd ${runner.dir} && sudo ./update.sh`, rollback: `cd ${runner.dir} && sudo ./update.sh --rollback`,
       logs: `cd ${runner.dir} && sudo docker compose logs --tail 50 omb`, setup: `cd ${runner.dir} && sudo ./update-runner.sh --install`,
@@ -185,6 +196,7 @@ export function createServerUpdater(options: {
   check(): Promise<UpdateCheck>;
   activeTurns(): number;
   followsStable?: boolean;
+  nativeRepo?: string;
   now?: () => number;
 }): ServerUpdater {
   const now = options.now ?? Date.now;
@@ -195,7 +207,7 @@ export function createServerUpdater(options: {
     const check = await options.check().catch(() => null);
     const facts = readHostFacts(options.dir);
     const pending = readPending(options.dataDir);
-    const answer = serverUpdateStatus({ install: options.install, check, facts, pending, version: options.version, activeTurns: options.activeTurns(), now: now(), followsStable: options.followsStable });
+    const answer = serverUpdateStatus({ install: options.install, check, facts, pending, version: options.version, activeTurns: options.activeTurns(), now: now(), followsStable: options.followsStable, nativeRepo: options.nativeRepo });
     // A request the host never took is withdrawn, so a runner switched on later does not act on an old press.
     if (answer.run?.outcome === "not-started" && requestFile) rmSync(requestFile, { force: true, recursive: true });
     return answer;
