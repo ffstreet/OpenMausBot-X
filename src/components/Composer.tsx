@@ -105,7 +105,7 @@ import {
   slashCommandMatches,
   type ComposerSlashCommand,
 } from "@/lib/composer-commands";
-import { useRoomSlashSkills, useSlashSkills } from "@/lib/use-slash-skills";
+import { useComposerSkillLinks } from "./ComposerSkillPreview";
 import { randomUuid } from "@/lib/random-uuid";
 import { conversationCommands, useComposerThreadCommand } from "./use-composer-thread-command";
 
@@ -328,8 +328,7 @@ export function Composer({
 
   const slash = composerSlashTrigger(text, caret);
   const locale = activeLocale();
-  const slashSkills = useSlashSkills(group || isPlaceId(bot?.id) ? undefined : bot?.id, threadId, Boolean(slash) && slash?.start !== dismissedSlashAt);
-  const roomSlashSkills = useRoomSlashSkills(group?.id, threadId, Boolean(group) && Boolean(slash) && slash?.start !== dismissedSlashAt);
+  const skill = useComposerSkillLinks({ draftId, text, bot, group, members, threadId: onSendGroup || isNewChatThread(threadId) ? "" : threadId, menuOpen: Boolean(slash) && slash?.start !== dismissedSlashAt, picks });
   const canLearn = skillAuthoringEnabled(state.config) && !isPlaceId(bot?.id) &&
     (group ? (members ?? []).some((member) => supportsAgents(state.instances, member)) : supportsAgents(state.instances, bot));
   const commandCandidates = useMemo(() => {
@@ -359,10 +358,10 @@ export function Composer({
     if (builtIns && forkOwnerId) available.push({ kind: "command", id: "fork", label: "/fork", description: t("composer.command.forkDesc") });
     if (builtIns && group && !group?.dm) available.push({ kind: "command", id: "skills", label: "/skills", description: t("composer.command.skillsDesc") });
     if (builtIns && threadCommandAvailable && bot) available.push(...conversationCommands(startedThread));
-    available.push(...skillSlashCommands(group ? roomSlashSkills : slashSkills).filter((command) => !available.some((builtIn) => builtIn.id === command.id)));
+    available.push(...skillSlashCommands(skill.skills).filter((command) => !available.some((builtIn) => builtIn.id === command.id)));
     return available.filter((command) => slashCommandMatches(command, slash.query))
       .sort((a, b) => Number(b.id === slash.query.toLowerCase()) - Number(a.id === slash.query.toLowerCase()));
-  }, [slash, dismissedSlashAt, group, bot, threadCommandAvailable, startedThread, canLearn, state.instances, locale, slashSkills, roomSlashSkills, forkOwnerId]);
+  }, [slash, dismissedSlashAt, group, bot, threadCommandAvailable, startedThread, canLearn, state.instances, locale, skill.skills, forkOwnerId]);
   const commandPickerOpen = commandCandidates.length > 0;
 
   const mention = mentionQueryAt(text, caret); const teammates = useTeammates(); const viewer = useViewerEmail();
@@ -841,7 +840,7 @@ export function Composer({
           )}
           <MentionTextarea
           wrapperClassName={stacked ? "basis-full" : undefined} ghost={suggestion.text ? <SuggestedReplyGhost text={suggestion.text} onUse={suggestion.accept} /> : undefined}
-          inputRef={inputRef} {...composerFocus}
+          inputRef={inputRef} {...composerFocus} skillLinks={skill.links} onOpenSkill={skill.open}
           peers={[...(group ? [...(members ?? []), ...(group.dm ? [] : [...departmentChoices(members ?? []), ...teamDepartmentChoices(bots, state.departmentMeta.members, departmentChoices(members ?? []))]) ] : [...bots.filter((member) => member.id !== bot?.id), ...teamDepartmentChoices(bots, state.departmentMeta.members)]), ...teammates.peers]}
           everyone={Boolean(group && !group.dm)}
           dir="auto"
@@ -994,7 +993,7 @@ export function Composer({
       <div className="pointer-events-auto">
       {approvalDialogs}
       </div>
-      {threadCommandDialog}
+      {skill.preview}{threadCommandDialog}
     </div>
   );
 }

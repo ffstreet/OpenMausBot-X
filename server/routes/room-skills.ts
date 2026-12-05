@@ -3,6 +3,8 @@
 // folders). Availability resolves per bot × engine: claudeAgent and codex load their own folders natively; a
 // driver with file tools can read any copy; a chat-only driver can use none of the file-backed ones. A
 // person's own request: bots reach their skills through their own chat, over the internal routes.
+import type { VisibleSet } from "../bot-visibility.ts";
+import type { RequestAuth } from "../request-auth.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { SkillListing } from "../skills.ts";
 import { supportsWorkspaceFiles } from "../workspace.ts";
@@ -89,5 +91,52 @@ export function createRoomSkillsRoutes(deps: RoomSkillsRouteDeps): RouteHandler 
       return json(res, 200, { skills, ...(roomDir ? { roomDir } : {}), ...(harness ? { harness } : {}) });
     }
     return PASS;
+  };
+}
+
+export function createComposerSkillRoutes(deps: {
+  store: Pick<Store, "group" | "bot" | "groupTaskByThread" | "taskByThread">;
+  visibleFor(auth: RequestAuth): VisibleSet;
+  readSkill(bot: BotRecord, threadId: string, name: string, roomDir?: string | null, instanceId?: string, privateOnly?: boolean): { file: string; text: string } | null;
+  directInstance(botId: string, threadId: string): string | undefined;
+  privateFolder(threadId: string): boolean;
+}): RouteHandler {
+  const { store } = deps;
+  return async ({ auth, json, method, path, res, url }) => {
+    const match = /^\/api\/(bots|groups)\/([\w-]+)\/skills\/([a-z0-9-]+)\/preview$/.exec(path);
+    if (method !== "GET" || !match) return PASS;
+    const scope = match[1], id = match[2]!, name = match[3]!;
+    const visible = deps.visibleFor(auth);
+    const asked = url.searchParams.get("threadId");
+    const missing = () => json(res, 404, { error: "no such skill" });
+    if (scope === "bots") {
+      const bot = visible.bot(id) ? store.bot(id) : undefined;
+      if (!bot || (asked && !store.taskByThread(id, asked))) return missing();
+      const threadId = asked ?? bot.threadId;
+      if (visible.hides(threadId)) return missing();
+      const skill = deps.readSkill(bot, threadId, name, undefined, deps.directInstance(id, threadId), deps.privateFolder(threadId));
+      return skill ? json(res, 200, { copies: [{ text: skill.text }] }) : missing();
+    }
+
+    const room = visible.group(id) ? store.group(id) : undefined;
+    if (!room || room.dm) return missing();
+    const topic = asked ? store.groupTaskByThread(id, asked) : undefined;
+    if (asked && (!topic || visible.hides(asked))) return missing();
+    const threadId = asked ?? room.threadId;
+    const cwd = topic?.nextCwd ?? (topic?.pinnedCwd === undefined ? room.cwd : topic.pinnedCwd);
+    const roomDir = cwd === room.cwd && !deps.privateFolder(threadId) ? cwd : null;
+    const selectedBots = new Set(url.searchParams.getAll("botId"));
+    const copies = new Map<string, { text: string; bots: string[] }>();
+    for (const botId of room.memberIds) {
+      if (!visible.bot(botId) || (selectedBots.size && !selectedBots.has(botId))) continue;
+      const bot = store.bot(botId);
+      if (!bot) continue;
+      const skill = deps.readSkill(bot, threadId, name, roomDir, topic?.modelSelection?.instanceId, true);
+      if (!skill) continue;
+      const copy = copies.get(skill.file) ?? { text: skill.text, bots: [] };
+      copy.bots.push(bot.name);
+      copies.set(skill.file, copy);
+    }
+    return copies.size ? json(res, 200, { copies: [...copies.values()] }) : missing();
   };
 }

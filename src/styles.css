@@ -58,10 +58,22 @@
   overflow-wrap: break-word;
   color: var(--color-ink);
 }
+.mention-editor-skill-prefix {
+  color: transparent;
+  forced-color-adjust: none;
+}
+.mention-editor-skill-link {
+  --color-skill-link: light-dark(#125dc0, #8abaff);
+  color-scheme: var(--code-color-scheme);
+  color: var(--color-skill-link);
+}
 .mention-editor textarea {
   position: relative;
   color: transparent;
   caret-color: var(--color-ink);
+}
+.mention-editor[data-skill-links] textarea {
+  padding-inline: 0.625rem;
 }
 .mention-editor[data-composing] .mention-editor-mirror {
   visibility: hidden;
@@ -86,6 +98,8 @@
   .mention-editor-mirror, .mention-editor-ghost { display: none; }
   .mention-editor[data-ghost] textarea::placeholder { color: GrayText; }
   .mention-editor textarea, .mention-editor[data-composing] textarea { color: CanvasText; caret-color: CanvasText; }
+  .mention-editor[data-skill-links]:not([data-composing]) .mention-editor-mirror { display: block; color: CanvasText; }
+  .mention-editor[data-skill-links]:not([data-composing]) textarea { color: transparent; forced-color-adjust: none; }
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
