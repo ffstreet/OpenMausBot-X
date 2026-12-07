@@ -62,16 +62,24 @@ it("forks a room conversation into a normal room task", async () => {
   const reply = store.appendMessage(sourceThreadId, { role: "bot", kind: "text", text: "Review complete" });
 
   const fork = store.forkGroupTask(room.id, sourceThreadId, anchor.id);
-  expect(fork?.origin).toEqual({ threadId: sourceThreadId, messageId: anchor.id });
+  expect(fork).toMatchObject({ title: "Review this fork-1", origin: { threadId: sourceThreadId, messageId: anchor.id } });
   expect(fork?.lastReadMessageId).toBe(anchor.id);
   expect(store.group(room.id)?.threadId).toBe(sourceThreadId);
   expect(store.groupTasks(room.id).map((task) => task.threadId)).toContain(fork!.threadId);
   expect(store.activePath(fork!.threadId).map((message) => message.id)).toEqual([anchor.id]);
   const replyFork = store.forkGroupTask(room.id, sourceThreadId, reply.id);
+  expect(replyFork?.title).toBe("Review complete fork-2");
+  expect(store.patchGroupTask(room.id, replyFork!.threadId, { title: "Revised" })?.title).toBe("Revised fork-2");
   expect(store.activePath(replyFork!.threadId).map((message) => message.id)).toEqual([anchor.id, reply.id]);
   expect(store.forkGroupTask(room.id, sourceThreadId, "missing")).toBeNull();
   store.deleteGroupTask(room.id, sourceThreadId);
   expect(store.groupTaskByThread(room.id, fork!.threadId)).toBeTruthy();
+  store.deleteGroupTask(room.id, replyFork!.threadId);
+  const { closeMessageDb } = await import("./message-db.ts");
+  closeMessageDb();
+  const { Store } = await import("./store.ts");
+  const reopened = new Store(() => ({ instanceId: "claude", model: "m" }));
+  expect(reopened.forkGroupTask(room.id, fork!.threadId, anchor.id)?.title).toBe("Review this fork-3");
 });
 
 it("uses the newest text on the selected branch for a fork without an explicit message", async () => {

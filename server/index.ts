@@ -3572,7 +3572,7 @@ function createChannel(value: unknown): GroupRecord {
   const memberBots = memberIds.map((id) => store.bot(id)).filter((b): b is BotRecord => Boolean(b)); const hasCrossDeptBridge = memberBots.some((a) => memberBots.some((b) => a.id !== b.id && !sameAudience(audienceOf(a), audienceOf(b)))); const baseSetup = setup ?? { bulletin: "", defaultResponder: newRoomResponder(memberIds, deciderReady(cfg, "roomRouting")), completed: true }; return store.createGroup(name, memberIds, false, section, hasCrossDeptBridge ? { ...baseSetup, crossDepartment: true } : baseSetup);
 }
 
-function updateChannel(groupId: string, value: unknown, options: { admin?: boolean } = {}): GroupRecord {
+function updateChannel(groupId: string, value: unknown, options: { admin?: boolean; liveBulletinEdit?: boolean } = {}): GroupRecord {
   const admin = options.admin !== false;
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw Object.assign(new Error("body must be a JSON object"), { status: 400 });
@@ -3586,7 +3586,7 @@ function updateChannel(groupId: string, value: unknown, options: { admin?: boole
   }
   if (
     channelTaskBlocked(existing) &&
-    (body.memberIds !== undefined || body.defaultResponder !== undefined || body.bulletin !== undefined)
+    (body.memberIds !== undefined || body.defaultResponder !== undefined || (body.bulletin !== undefined && !options.liveBulletinEdit))
   ) {
     throw Object.assign(new Error("this channel is working or waiting on you — finish that turn first"), { status: 409 });
   }

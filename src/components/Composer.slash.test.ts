@@ -274,7 +274,7 @@ describe("the / menu in the composer", () => {
     expect(link.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     expect(input.value).toBe(draft);
     flushSync(() => link.click());
-    await vi.waitFor(() => expect(container.querySelector("dialog[open] pre")?.textContent).toBe(skillBody));
+    await vi.waitFor(() => expect(document.querySelector("dialog[open] pre")?.textContent).toBe(skillBody));
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining(`/api/bots/${bot.id}/skills/standup/preview?threadId=${bot.threadId}`), expect.anything());
     expect(dispatch).not.toHaveBeenCalled();
     expect(input.value).toBe(draft);

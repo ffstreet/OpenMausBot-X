@@ -17,6 +17,7 @@ import {
 import { sameFields, sameItems, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useStoreRef } from "@/state/store-ref"; import { localSystemVoiceActive } from "@/lib/local-voice";
 import { RoomTextMessage } from "./RoomTextMessage";
+import { RoomSkillReferences } from "./RoomSkillReferences";
 import { BotAvatar } from "./Avatar";
 import { ScreenFrame } from "./ScreenFrame";
 import { RoomHoldsBanner } from "./RoomHoldsBanner";
@@ -606,19 +607,21 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
           ) : hiddenCount > 0 || group.hasMore ? (
             <div ref={topSentinelRef} className="h-2 w-full pointer-events-none" aria-hidden="true" />
           ) : null}
-          <Transcript
-            group={group}
-            members={members}
-            locale={locale} localVoice={localSystemVoiceActive()}
-            messages={windowedMessages}
-            transcript={messages}
-            allMessages={group.messages}
-            pinnedSignInIds={pinnedSignInIds}
-            emergingId={popping?.id}
-            unreadDividerId={unreadDivider.messageId}
-            unreadDividerFading={unreadDivider.fading}
-            onReply={selectReply}
-          />
+          <RoomSkillReferences groupId={group.dm ? undefined : group.id} threadId={group.threadId}>
+            <Transcript
+              group={group}
+              members={members}
+              locale={locale} localVoice={localSystemVoiceActive()}
+              messages={windowedMessages}
+              transcript={messages}
+              allMessages={group.messages}
+              pinnedSignInIds={pinnedSignInIds}
+              emergingId={popping?.id}
+              unreadDividerId={unreadDivider.messageId}
+              unreadDividerFading={unreadDivider.fading}
+              onReply={selectReply}
+            />
+          </RoomSkillReferences>
           {laterCount > 0 && (
             <div className="flex justify-center">
               <button

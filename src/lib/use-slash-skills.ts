@@ -29,6 +29,8 @@ export function useSlashSkills(botId: string | undefined, threadId: string, acti
   return active && skills && skills.botId === botId ? skills.list : [];
 }
 
+const NO_SKILLS: SlashSkill[] = [];
+
 interface RoomSkillsResponse {
   skills?: Array<{ name?: unknown; description?: unknown; origin?: unknown; source?: unknown; roomWins?: unknown; unavailableReason?: unknown }>;
 }
@@ -53,17 +55,17 @@ export function roomSlashSkills(body: RoomSkillsResponse | null | undefined): Sl
 }
 
 export function useRoomSlashSkills(groupId: string | undefined, threadId: string, active: boolean): SlashSkill[] {
-  const [skills, setSkills] = useState<{ groupId: string; list: SlashSkill[] } | null>(null);
+  const [skills, setSkills] = useState<{ groupId: string; threadId: string; list: SlashSkill[] } | null>(null);
   useEffect(() => {
     if (!groupId || !active) return;
     let cancelled = false;
     api(`/api/rooms/${groupId}/skills?threadId=${encodeURIComponent(threadId)}`)
-      .then((body) => { if (!cancelled) setSkills({ groupId, list: roomSlashSkills(body as RoomSkillsResponse) }); })
-      .catch(() => { if (!cancelled) setSkills({ groupId, list: [] }); });
+      .then((body) => { if (!cancelled) setSkills({ groupId, threadId, list: roomSlashSkills(body as RoomSkillsResponse) }); })
+      .catch(() => { if (!cancelled) setSkills({ groupId, threadId, list: [] }); });
     return () => {
       cancelled = true;
       setSkills(null);
     };
   }, [groupId, threadId, active]);
-  return active && skills && skills.groupId === groupId ? skills.list : [];
+  return active && skills && skills.groupId === groupId && skills.threadId === threadId ? skills.list : NO_SKILLS;
 }

@@ -32,7 +32,7 @@ import { normalizeGroupDefaultResponder } from "./room-routing-members.ts";
 import type { HandedState } from "./delta-context.ts";
 import type { AgentPart, PartPair, RoomPart } from "./package-parts.ts";
 import type {
-  BotActivity, GroupDefaultResponder, GroupTask as GroupTaskRecord,
+  BotActivity, GroupDefaultResponder, GroupTask,
   TaskClosedBy, TaskOpenedBy, TaskUsage, WireBot, WireGroup,
   WireMessage, WireTask, BotProject as BotProjectRecord,
 } from "../shared/wire.ts";
@@ -60,7 +60,8 @@ export type {
   BotActivity, GroupDefaultResponder, OptionCardData,
   SecretRequestCardData, Surface, TaskClosedBy, TaskOpenedBy, TaskUsage,
 } from "../shared/wire.ts";
-export type { GroupTask as GroupTaskRecord, BotProject as BotProjectRecord } from "../shared/wire.ts";
+export type { BotProject as BotProjectRecord } from "../shared/wire.ts";
+export type GroupTaskRecord = GroupTask & { forkNumber?: number };
 export type { InstalledPlaybook, InstalledPackageMetadata, MausColor, MausExpression } from "../shared/wire.ts";
 
 export type Message = WireMessage & { /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; roomMoveRevision?: string; fileCwd?: string | null; stoppedContinuation?: import("./host/stopped-continuation.ts").StoppedContinuation };
@@ -72,8 +73,8 @@ export interface GroupPackageStamp {
   parts: Record<RoomPart, PartPair>;
 }
 
-export type GroupRecord = Omit<WireGroup, "working" | "usage"> & { installedPackage?: GroupPackageStamp; /** The room folder's project configuration an admin confirmed (room-trust.ts): the set hash it was confirmed under, and when. */ projectTrust?: { hash: string; at: number } };
-export type GroupWirePrivateKeys = "installedPackage" | "projectTrust";
+export type GroupRecord = Omit<WireGroup, "working" | "usage"> & { lastForkNumber?: number; installedPackage?: GroupPackageStamp; /** The room folder's project configuration an admin confirmed (room-trust.ts): the set hash it was confirmed under, and when. */ projectTrust?: { hash: string; at: number } };
+export type GroupWirePrivateKeys = "installedPackage" | "projectTrust" | "lastForkNumber";
 export type GroupWireProjection = Omit<GroupRecord, GroupWirePrivateKeys> & Pick<WireGroup, "usage"> & { working: boolean };
 export type GroupWireProjectionIsExact = AssertExact<WireGroup, GroupWireProjection> & AssertSameKeys<WireGroup, GroupWireProjection>;
 export const groupWireProjectionIsExact: GroupWireProjectionIsExact = true;
@@ -931,8 +932,9 @@ export class Store {
     const group = this.group(groupId);
     const source = this.groupTaskByThread(groupId, sourceThreadId);
     if (!group || !source) return null;
-    const task = createGroupFork(source, this.activePath(sourceThreadId), messageId,
-      (created) => this.commitGroupChange(group, "the forked thread", threadAdded(created), () => { group.tasks = [created, ...(group.tasks ?? [])]; }));
+    const task = createGroupFork(source, this.activePath(sourceThreadId), messageId, (group.lastForkNumber ?? 0) + 1,
+      (created) => this.commitGroupChange(group, "the forked thread", threadAdded(created), () =>
+        Object.assign(group, { lastForkNumber: created.forkNumber, tasks: [created, ...(group.tasks ?? [])] })));
     if (task) this.emit({ type: "group", groupId });
     return task;
   }

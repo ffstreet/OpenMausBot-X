@@ -90,7 +90,7 @@ export interface ChannelRouteDeps {
   usageTriggerFor(auth: RequestAuth): UsageTrigger;
   publicGroupState(record: GroupRecord): WireGroup;
   groupWithThread(group: GroupRecord): WireGroup;
-  updateChannel(groupId: string, value: unknown): GroupRecord;
+  updateChannel(groupId: string, value: unknown, options?: { liveBulletinEdit?: boolean }): GroupRecord;
   groupIsWorking(group: GroupRecord): boolean;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
   readCursor(threadId: string): { lastReadMessageId?: string };
@@ -395,6 +395,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         if (field) return json(res, 403, { error: `forbidden: this session may rename or mark a room, not change "${field}" (needs the admin scope)` });
       }
       const roomAdmin = roomSessionIsAdmin(auth);
+      const liveBulletinEdit = roomAdmin && (auth.kind === "session" || Boolean(req.headers.origin));
       const renamed = store.group(m[1]);
       if (renamed && body && typeof body === "object" &&
         ((body.name !== undefined && body.name !== renamed.name) || (body.bulletin !== undefined && body.bulletin !== (renamed.bulletin ?? "")))) {
@@ -404,11 +405,11 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (deps.personMarkRoom && auth.kind === "session" && renamed && typeof body?.unread === "boolean") {
         const { unread, ...shared } = body;
         if (roomFolderFieldsTouched(body)) requireFolderAdmin(roomAdmin);
-      const group = Object.keys(shared).length ? updateChannel(m[1], shared) : renamed;
+        const group = Object.keys(shared).length ? updateChannel(m[1], shared, { liveBulletinEdit }) : renamed;
         return json(res, 200, { group: deps.personMarkRoom(auth, group, unread) ?? own(publicGroupState(group)) } satisfies RoomUpdateResponse);
       }
       if (roomFolderFieldsTouched(body)) requireFolderAdmin(roomAdmin);
-      const group = updateChannel(m[1], body);
+      const group = updateChannel(m[1], body, { liveBulletinEdit });
       const harness = body.cwd !== undefined && group.cwd
         ? { files: roomHarnessFiles(group.cwd), state: roomTrustState(group.cwd, group.projectTrust).state }
         : undefined;

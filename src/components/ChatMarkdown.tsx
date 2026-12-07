@@ -20,7 +20,7 @@ import { markdownImageName, markdownImageOpenUrl } from "../lib/markdown-image";
 import { repairMarkdownTables } from "../lib/markdown-tables";
 import { TRANSCRIPT_WINDOW_SIZE } from "../lib/transcript-window";
 import { windowsPathDestinations } from "../../shared/markdown-windows-paths";
-import { linkPlainPaths } from "../../shared/markdown-plain-paths";
+import { remarkPlainPaths, remarkWindowsPathDestinations } from "@/lib/remark-file-paths";
 import { GITHUB_REF_CLASS, isUseMyComputerUrl, LINK_CLASS, SettingsLink, settingsLinkTarget, UseMyComputerLink, usePageOpener, withPageOpen } from "./ChatLinks";
 import { githubRefFromProps, remarkGithubRefs } from "@/lib/github-refs";
 import { GITHUB_REF_ICONS, LinkHoverCard } from "@/components/LinkHoverCard";
@@ -30,6 +30,8 @@ import { MarkdownImagePreview, MessageFolderFiles, OutsideWorkspaceFile, saveFai
 import { useMessageFileOutsideWorkspace } from "./outside-workspace-probe";
 import { canRevealHostPath, revealHostPath, revealProblemText } from "@/lib/reveal-host-path";
 import { ThreadLink, ThreadRefsContext, threadLinkFromProps, type ThreadRefsValue } from "./ThreadRefs";
+import { remarkSkillReferences } from "@/lib/remark-skill-references";
+import { RoomMarkdownSkill } from "./RoomSkillReferences";
 import { MarkdownTable } from "./MarkdownTable";
 import { CodeBlock, CodePlate, codeHash } from "./CodeBlock";
 export { CodeBlock, HIGHLIGHT_CACHE_MAX, HIGHLIGHT_CACHE_MAX_CHARS, HIGHLIGHT_MAX_CHARS, type CodeBlockProps } from "./CodeBlock";
@@ -88,18 +90,6 @@ export function chatUrlTransform(value: string, key = "href"): string {
   }
   if (key === "href" && /^obsidian:\/\//i.test(value)) return value;
   return defaultUrlTransform(value);
-}
-
-/** Must parse link destinations exactly as the server's message-file parser does. */
-function remarkWindowsPathDestinations(this: { data(): object }) {
-  const data = this.data() as { fromMarkdownExtensions?: unknown[] };
-  (data.fromMarkdownExtensions ??= []).push(windowsPathDestinations);
-}
-
-function remarkPlainPaths() {
-  return (tree: object, file: { value?: unknown }) => {
-    if (typeof file.value === "string") linkPlainPaths(tree, file.value);
-  };
 }
 
 const gfmParseData: {
@@ -770,6 +760,8 @@ const MARKDOWN_COMPONENTS: Components = {
     const link = threadLinkFromProps(props as Record<string, unknown>);
     if (link) return <ThreadLink target={link.target} ambiguous={link.ambiguous}>{props.children}</ThreadLink>;
     const { node: _node, children, ...rest } = props;
+    const skill = (rest as Record<string, unknown>)["data-room-skill"];
+    if (typeof skill === "string") return <RoomMarkdownSkill name={skill}>{children}</RoomMarkdownSkill>;
     return <span {...rest}>{children}</span>;
   },
   a: MarkdownLink,
@@ -900,8 +892,8 @@ function markdownParts(text: string, streaming: boolean): MarkdownPart[] {
   });
 }
 
-function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS, everyone = false, mentionPerson, delivered, originals }: {
-  text: string; message?: MessageAttachmentContext;
+function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS, everyone = false, mentionPerson, delivered, originals, roomSkills = false }: {
+  text: string; message?: MessageAttachmentContext; roomSkills?: boolean;
   mentionPeers?: readonly MentionPeer[]; everyone?: boolean; mentionPerson?: MentionPerson;
   /** Delivered copies by file name, and the originals those copies came from (copy path -> original). */
   delivered?: DeliveredFiles; originals?: DeliveredFiles;
@@ -932,12 +924,14 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
   const linksThreads = threads.length > 0;
   const parse = (source: string, cacheKey: string | null, loose = false, joined?: () => ReactElement | null) => {
     const mentions = source.includes("@");
-    const variant = `${mathPlugin ? "math" : ""}\u0003${mentions ? `${peerSignature(mentionPeers)}\u0001${everyone ? 1 : 0}\u0001${mentionPerson?.profileName ?? ""}` : ""}\u0003${linksThreads ? `${threadListId(threads)}\u0001${currentBotId ?? ""}` : ""}`;
+    const linksSkills = roomSkills && source.includes("/");
+    const variant = `${mathPlugin ? "math" : ""}\u0003${mentions ? `${peerSignature(mentionPeers)}\u0001${everyone ? 1 : 0}\u0001${mentionPerson?.profileName ?? ""}` : ""}\u0003${linksThreads ? `${threadListId(threads)}\u0001${currentBotId ?? ""}` : ""}${linksSkills ? "\u0003skills" : ""}`;
     // Markdown is a plain function of its options (no hooks), so its elements can be kept and drawn again.
     const render = () => {
       const remarkPlugins = [...BASE_REMARK_PLUGINS];
       if (mentions) remarkPlugins.push([remarkMentions, { peers: mentionPeers, everyone, person: mentionPerson }]);
       if (linksThreads) remarkPlugins.push(remarkThreadRefs(threads, currentBotId));
+      if (linksSkills) remarkPlugins.push(remarkSkillReferences);
       if (loose) remarkPlugins.push(remarkLooseList);
       return joined?.() ?? Markdown({ children: source, remarkPlugins, rehypePlugins: rehypePluginsFor(mathPlugin), urlTransform: chatUrlTransform, components: MARKDOWN_COMPONENTS });
     };
@@ -984,7 +978,7 @@ export function samePeers(previous: readonly MentionPeer[], next: readonly Menti
 }
 
 export const ChatMarkdown = memo(ChatMarkdownComponent, (previous, next) => (
-  previous.text === next.text
+  previous.text === next.text && previous.roomSkills === next.roomSkills
   && samePeers(previous.mentionPeers ?? NO_MENTION_PEERS, next.mentionPeers ?? NO_MENTION_PEERS)
   && previous.everyone === next.everyone && sameMentionPerson(previous.mentionPerson, next.mentionPerson)
   && previous.message?.threadId === next.message?.threadId

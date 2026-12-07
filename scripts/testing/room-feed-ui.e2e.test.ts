@@ -9,7 +9,7 @@
 // Needs the pinned agent-browser binary: runs when one resolves (tools directory, OMB_AGENT_BROWSER_PATH or PATH) or
 // OMB_UI_E2E=1 asks for the verified download; otherwise skipped.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,9 +30,9 @@ const LAUNCH_TIMEOUT_MS = forced ? 600_000 : 180_000;
 const evidenceDir = process.env.OMB_UI_EVIDENCE_DIR ? resolve(ROOT, process.env.OMB_UI_EVIDENCE_DIR) : mkdtempSync(join(tmpdir(), "omb-ui-evidence-"));
 afterAll(async () => { if (!process.env.OMB_UI_EVIDENCE_DIR) await removeTempDir(evidenceDir); });
 
-async function launch(): Promise<{ child: ReturnType<typeof spawn>; info: { ui: string; url: string; botId: string; dataDir: string } }> {
+async function launch(env = process.env): Promise<{ child: ReturnType<typeof spawn>; info: { ui: string; url: string; botId: string; dataDir: string } }> {
   const child = spawn(process.execPath, ["--experimental-strip-types", join(ROOT, "scripts", "control-omb.ts"), "ui", "launch"], {
-    cwd: ROOT, env: process.env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32",
+    cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32",
   });
   let stdout = "", stderr = "";
   child.stdout!.on("data", (chunk) => { stdout += String(chunk); });
@@ -286,6 +286,93 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     expect(existsSync(info.dataDir)).toBe(false);
   }
 }, LAUNCH_TIMEOUT_MS + 240_000);
+
+(enabled ? it : it.skip)("opens a numbered room fork alongside the feed and previews skill references in its draft and history", async () => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "omb-room-skill-ui-")));
+  const skill = "room-check";
+  const skillDir = join(workspace, ".agents", "skills", skill);
+  const path = join(skillDir, "SKILL.md");
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(path, "---\nname: room-check\ndescription: Check the room fixture.\n---\n\nUse the jade fixture.\n");
+  const reply = join(workspace, "reply.txt");
+  writeFileSync(reply, "See /room-check for the fixture.");
+  let handle: Awaited<ReturnType<typeof launch>> | undefined;
+  try {
+    handle = await launch({ ...process.env, FAKE_CLAUDE_REPLY_FILE: reply });
+    const { info } = handle;
+    const api = fixtureApi(info.url, { headers: { origin: info.url } });
+    const browser = JSON.parse(readFileSync(info.ui, "utf8")) as UiHandle;
+    const browse = (...args: string[]) => agentBrowser(browser.binary, sessionEnv(browser), args);
+    const evaluate = async (js: string) => ((await runControlOmb(["ui", "eval", "--ui", info.ui, "--js", js])) as { result: unknown }).result;
+    await browse("set", "viewport", "1440", "900");
+    const room = (await api("POST", "/api/groups", {
+      memberIds: [info.botId], name: "Skill fork room",
+      setup: { bulletin: "", defaultResponder: { kind: "member", botId: info.botId } },
+    })).group;
+    await api("PATCH", `/api/groups/${room.id}`, { cwd: workspace });
+    const text = "Try /room-check";
+    await api("POST", `/api/groups/${room.id}/messages`, { text, threadId: room.threadId });
+    const messages = async () => (await api("GET", `/api/threads/${room.threadId}/messages`)).messages as Array<{ role: string; kind: string; text?: string }>;
+    await until(async () => (await messages()).some((message) => message.role === "bot" && message.kind === "text" && message.text === "See /room-check for the fixture."), "the completed fixture reply");
+    await until(async () => {
+      const groups = (await api("GET", "/api/bots?messages=0")).groups as Array<{ id: string; working: boolean }>;
+      return groups.some((group) => group.id === room.id && !group.working);
+    }, "the room to finish working");
+    const { task } = await api("POST", `/api/groups/${room.id}/tasks/${room.threadId}/forks`, { latest: true });
+    expect(task.title).toMatch(/ fork-1$/);
+    const forkRow = `[data-feed-thread="${task.threadId}"]`;
+    const panel = `[data-thread-panel="${task.threadId}"]`;
+    await browse("click", `[data-sidebar-group-row="${room.id}"]`);
+    await until(() => evaluate(`document.querySelector('${forkRow} [data-feed-title]')?.textContent?.endsWith(' fork-1')`), "the numbered fork in the list");
+    await browse("click", `${forkRow} > button:first-child`);
+    await until(() => evaluate(`document.querySelector('${panel} h2')?.textContent?.endsWith(' fork-1')`), "the numbered fork in the panel");
+    expect(await evaluate("Boolean(document.querySelector('[data-room-feed]')) && !document.querySelector('[data-thread-in-place]')")).toBe(true);
+    const checkSkill = async (selector: string) => {
+      const point = await until(() => evaluate(`(() => {
+        const skill = document.querySelector(${JSON.stringify(selector)});
+        const box = skill?.getBoundingClientRect();
+        if (!box || !box.width || !box.height) return null;
+        const x = Math.round(box.left + box.width / 2), y = Math.round(box.top + box.height / 2);
+        const hit = document.elementFromPoint(x, y);
+        return { x, y, target: skill.contains(hit), hit: hit?.outerHTML.slice(0, 140) };
+      })()`) as Promise<{ x: number; y: number; target: boolean; hit?: string } | null>, "the skill reference link");
+      expect(point.target, `skill link pointer target for ${selector}: ${point.hit}`).toBe(true);
+      await browse("mouse", "move", String(point.x), String(point.y));
+      await until(() => evaluate(`document.querySelector('[role="tooltip"][data-link-preview]')?.textContent?.includes(${JSON.stringify(path)})`), "the path hover preview");
+      expect(await evaluate(`(() => {
+        const box = document.querySelector('[role="tooltip"][data-link-preview]').getBoundingClientRect();
+        return box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth;
+      })()`)).toBe(true);
+      await browse("mouse", "down");
+      await browse("mouse", "up");
+      await until(() => evaluate("document.querySelector('dialog[open] pre')?.textContent?.includes('Use the jade fixture.')"), "the SKILL.md text");
+      await browse("press", "Escape");
+      await until(() => evaluate("!document.querySelector('dialog[open]')"), "the skill preview to close");
+    };
+    const link = '[data-skill-reference="room-check"]';
+    await checkSkill(`${panel} [data-look="message-user"] ${link}`);
+    await checkSkill(`${panel} [data-look="bot-text"] ${link}`);
+    const editor = `${panel} [data-tour="composer"]`;
+    await until(() => evaluate(`Boolean(document.querySelector('${editor} textarea:not([disabled])'))`), "the fork's composer");
+    await evaluate(`(() => {
+      const input = document.querySelector('${editor} textarea');
+      input.focus();
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'Draft using /room-check now');
+      input.setSelectionRange(input.value.length, input.value.length);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()`);
+    await checkSkill(`${editor} ${link}`);
+
+    await browse("set", "viewport", "800", "900");
+    await until(() => evaluate(`Boolean(document.querySelector('${panel}[data-thread-in-place] [data-thread-back]'))`), "the fork's return button in a narrow window");
+    await browse("click", `${panel} [data-thread-back]`);
+    await until(() => evaluate(`Boolean(document.querySelector('${forkRow}')) && !document.querySelector('${panel}')`), "the conversation list restored");
+  } finally {
+    if (handle) await waitForExit(handle.child, { signal: "SIGINT", graceMs: 30_000 });
+    await removeTempDir(workspace);
+  }
+}, LAUNCH_TIMEOUT_MS + 120_000);
 
 (enabled ? it : it.skip)("folds a room's closed threads, says who closed one beside the feed, and opens it again", async () => {
   const { child, info } = await launch();

@@ -5,6 +5,13 @@ import { toolResultPrefix } from "./tool-results.ts";
 
 export const UNTITLED_TASK = "New task";
 
+export function groupForkTitle(title: string, forkNumber: number): string {
+  const suffix = ` fork-${forkNumber}`;
+  const trimmed = title.trim();
+  const base = trimmed.endsWith(suffix) ? trimmed.slice(0, -suffix.length).trimEnd() : trimmed;
+  return toolResultPrefix(base || UNTITLED_TASK, 80 - suffix.length) + suffix;
+}
+
 const PASTE_WRAPPER_LINE = /^\s*<\/?pasted-text(?:\s+index="\d+")?\s*>\s*$/i;
 /** OpenMausBot's own note that opens a delivered line ([From <who> · <what> · <authority>], provenance-label.ts). */
 const LEADING_FROM_NOTE = new RegExp(`^\\[From [^\\]\\n]* · [^\\]\\n]* · (?:${Object.values(AUTHORITY).join("|")})(?: — [^\\]\\n]*)?\\]`, "u");
