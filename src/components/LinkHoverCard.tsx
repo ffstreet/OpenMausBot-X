@@ -76,7 +76,9 @@ export function LinkPreviewCard({ href, github }: { href: string; github?: Githu
   );
 }
 
-export function LinkHoverCard({ href, github, children }: { href: string; github?: GithubRef | null; children: (anchor: AnchorProps) => ReactNode }) {
+export function LinkHoverCard({ href, github, preview, children }: {
+  href: string; github?: GithubRef | null; preview?: ReactNode; children: (anchor: AnchorProps) => ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const anchorRef = useRef<HTMLElement | null>(null);
@@ -108,6 +110,9 @@ export function LinkHoverCard({ href, github, children }: { href: string; github
       card.style.visibility = "visible";
     };
     update();
+    const card = cardRef.current;
+    const sizes = preview && card && typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    if (card) sizes?.observe(card);
     const close = () => setOpen(false);
     const outside = (event: PointerEvent) => {
       const target = event.target as Node;
@@ -117,11 +122,12 @@ export function LinkHoverCard({ href, github, children }: { href: string; github
     window.addEventListener("scroll", close, true);
     document.addEventListener("pointerdown", outside, true);
     return () => {
+      sizes?.disconnect();
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", close, true);
       document.removeEventListener("pointerdown", outside, true);
     };
-  }, [open]);
+  }, [open, preview]);
 
   const anchor: AnchorProps = {
     ref: (node) => { anchorRef.current = node; },
@@ -197,7 +203,7 @@ export function LinkHoverCard({ href, github, children }: { href: string; github
           onPointerEnter={(event) => { if (event.pointerType !== "touch") clear(); }}
           onPointerLeave={(event) => { if (event.pointerType !== "touch") later(false, HOVER_CLOSE_GRACE_MS); }}
         >
-          <LinkPreviewCard href={href} github={github} />
+          {preview ?? <LinkPreviewCard href={href} github={github} />}
         </div>,
         document.body,
       )}

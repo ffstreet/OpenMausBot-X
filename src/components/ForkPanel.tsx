@@ -71,7 +71,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
     if (feedRoomId) rememberRoomThread(viewer, feedRoomId, null);
     dispatch({ type: "closeForkPanel" });
   };
-  const roomThread = beside && !fork && Boolean(group);
+  const roomThread = beside && Boolean(group);
   const inPlace = full && roomThread;
 
   return (
@@ -101,12 +101,12 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
         <header className="flex shrink-0 items-center gap-2 py-2.5 ps-4 pe-3">
           {inPlace && group && <button type="button" aria-label={t("room.thread.backToFeed", { name: groupDisplayName(group) })} title={t("room.thread.backToFeed", { name: groupDisplayName(group) })}
             data-thread-back="" className="ui-icon-button shrink-0" onClick={close}><ArrowLeft size={16} aria-hidden="true" /></button>}
-          {!fork && group && groupTask ? <ThreadPanelHeading group={group} task={groupTask} messages={panel.messages} working={Boolean(openedGroup?.working || openedGroup?.busyBotId)} work={work} onClose={close}
+          {roomThread && group && groupTask ? <ThreadPanelHeading group={group} task={groupTask} messages={panel.messages} working={Boolean(openedGroup?.working || openedGroup?.busyBotId)} work={work} onClose={close}
             roomShown={!inPlace && state.activeView === "chat" && state.selectedId === group.id} /> : <div className="min-w-0 flex-1">
             <h2 dir="auto" title={task?.title} className="truncate text-[15px] font-semibold leading-5 text-ink">{fork ? task?.title ?? label : label}</h2>
             <p dir="auto" className="truncate text-[12px] leading-4 text-ink-secondary">{group ? groupDisplayName(group) : bot?.name}</p>
           </div>}
-          {!inPlace && <button type="button" aria-label={fork ? t("chat.closeForkPanel") : t("room.thread.close")} title={fork ? t("chat.closeForkPanel") : t("room.thread.close")}
+          {!inPlace && <button type="button" aria-label={roomThread ? t("room.thread.close") : t("chat.closeForkPanel")} title={roomThread ? t("room.thread.close") : t("chat.closeForkPanel")}
             className="ui-icon-button shrink-0" onClick={close}><X size={16} aria-hidden="true" /></button>}
         </header>
       ) : (

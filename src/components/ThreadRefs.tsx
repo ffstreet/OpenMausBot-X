@@ -1,5 +1,5 @@
 import { groupDisplayName } from "@/lib/group-name";
-import { MentionText } from "./MentionText";
+import { MentionText, type InlineTextLink } from "./MentionText";
 import { parseAppLink } from "../../electron/app-link.mjs";
 import { openLocalApp } from "@/lib/local-apps";
 import type { MentionPeer } from "@/lib/mentions";
@@ -148,13 +148,13 @@ export function threadLinkFromProps(props: Record<string, unknown>): { target: T
   };
 }
 
-export function ThreadRefText({ text, peers, everyone = false }: {
-  text: string; peers?: readonly MentionPeer[]; everyone?: boolean;
+export function ThreadRefText({ text, peers, everyone = false, inlineLinks }: {
+  text: string; peers?: readonly MentionPeer[]; everyone?: boolean; inlineLinks?(text: string): InlineTextLink[];
 }) {
   const { threads, currentBotId } = useThreadRefs();
   const spans = useMemo(() => splitThreadRefsForDisplay(text, threads, currentBotId), [text, threads, currentBotId]);
   const plain = (run: string, key: number) =>
-    peers ? <MentionText key={key} text={run} peers={peers} everyone={everyone} /> : <Fragment key={key}>{run}</Fragment>;
+    peers ? <MentionText key={key} text={run} peers={peers} everyone={everyone} inlineLinks={inlineLinks?.(run)} /> : <Fragment key={key}>{run}</Fragment>;
   if (!spans.some((span) => span.ref)) return plain(text, 0);
   return (
     <>

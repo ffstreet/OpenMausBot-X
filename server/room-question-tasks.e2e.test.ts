@@ -20,9 +20,9 @@ it("keeps live room questions fenced but allows task changes after their turn se
   const evidence: unknown[] = [{ fixture: fixture.info }];
   let restarted: ChildProcess | undefined;
   let questionSocket: Socket | undefined;
-  const api = async <T = unknown>(method: string, path: string, body?: unknown) => {
+  const api = async <T = unknown>(method: string, path: string, body?: unknown, browser = false) => {
     const response = await fetch(`${fixture.info.url}${path}`, {
-      method, headers: { "content-type": "application/json" },
+      method, headers: { "content-type": "application/json", ...(browser ? { origin: fixture.info.url } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const result = { status: response.status, body: await response.json() as T };
@@ -33,9 +33,10 @@ it("keeps live room questions fenced but allows task changes after their turn se
     const created = await api<{ bot: WireBot }>("POST", "/api/bots", { name: "Room question holder" });
     expect(created.status).toBe(201);
     const bot = created.body.bot;
+    const { body: { bot: peer } } = await api<{ bot: WireBot }>("POST", "/api/bots", { name: "Peer" });
     const roomReply = await api<{ group: WireGroup }>("POST", "/api/groups", {
-      name: "Question room", memberIds: [bot.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } },
+      name: "Question room", memberIds: [bot.id, peer.id],
+      setup: { bulletin: "Original room instructions.", defaultResponder: { kind: "member", botId: bot.id } },
     });
     expect(roomReply.status).toBe(201);
     const room = roomReply.body.group;
@@ -47,7 +48,9 @@ it("keeps live room questions fenced but allows task changes after their turn se
       threadId: room.threadId, text: "Ask one question and finish without its answer.",
     })).status).toBe(202);
     await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 10_000 }).toBe(true);
-    const dump = z.object({ askSocket: z.string() }).parse(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")));
+    const readDump = () => z.object({ askSocket: z.string(), systemPrompt: z.string() }).parse(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")));
+    const dump = readDump();
+    expect(dump.systemPrompt).toContain("Original room instructions.");
     questionSocket = connect(dump.askSocket);
     let socketBuffer = "";
     let providerReply: unknown;
@@ -94,6 +97,18 @@ it("keeps live room questions fenced but allows task changes after their turn se
     expect((await api("DELETE", `/api/groups/${room.id}/tasks/${beside.body.task.threadId}`)).status).toBe(200);
     expect(await question()).toMatchObject({ requestType: "question", requestId });
     expect((await roomState()).working).toBe(true);
+
+    expect(await api("PATCH", `/api/groups/${room.id}`, {
+      description: "New room description", bulletin: "New room instructions.",
+    }, true)).toMatchObject({ status: 200, body: { group: { description: "New room description", bulletin: "New room instructions.", working: true } } });
+    const fresh = await api<{ task: GroupTask }>("POST", `/api/groups/${room.id}/tasks`, { title: "New conversation after the edit", activate: false });
+    expect(fresh.status).toBe(201);
+    expect(await api("POST", `/api/groups/${room.id}/messages`, { threadId: fresh.body.task.threadId, text: "@Peer Check the updated room instructions." }, true))
+      .toMatchObject({ status: 202 });
+    await expect.poll(() => readDump().systemPrompt, { timeout: 10_000 }).toContain("New room instructions.");
+    expect(readDump().systemPrompt).not.toContain("Original room instructions.");
+    expect(await question()).toMatchObject({ requestType: "question", requestId });
+    expect((await roomState()).description).toBe("New room description");
 
     writeFileSync(finishGate, "finish");
     await expect.poll(async () => (await roomState()).working, { timeout: 5_000 }).toBe(false);

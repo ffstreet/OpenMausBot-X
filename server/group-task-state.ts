@@ -1,8 +1,8 @@
-import { UNTITLED_TASK } from "./thread-title.ts";
+import { groupForkTitle, UNTITLED_TASK } from "./thread-title.ts";
 import type { GroupTask } from "../shared/wire.ts";
 import { RegistrySaveError } from "./registry-save.ts";
 import { settleRoomThreadClose } from "./room-thread-close.ts";
-import type { GroupRecord, GroupTaskPatch, Store } from "./store.ts";
+import type { GroupRecord, GroupTaskPatch, GroupTaskRecord, Store } from "./store.ts";
 
 export function groupTasks(group: GroupRecord | undefined): GroupTask[] {
   return group?.dm ? [] : (group?.tasks ?? []);
@@ -74,8 +74,12 @@ function saveRoomTurnEnd(save: () => void): void {
   }
 }
 
-export function applyGroupTaskPatch(task: GroupTask, patch: GroupTaskPatch): void {
-  if (patch.title !== undefined) Object.assign(task, { title: patch.title.trim().slice(0, 80) || UNTITLED_TASK, titleMode: patch.titleMode ?? "manual" });
+export function applyGroupTaskPatch(task: GroupTaskRecord, patch: GroupTaskPatch): void {
+  if (patch.title !== undefined) {
+    const title = patch.title.trim();
+    task.title = task.forkNumber ? groupForkTitle(title, task.forkNumber) : title.slice(0, 80) || UNTITLED_TASK;
+    task.titleMode = patch.titleMode ?? "manual";
+  }
   if (patch.nextCwd !== undefined) task.nextCwd = patch.nextCwd;
   if (task.conversationMove) {
     if (patch.followRoomRules !== undefined) task.conversationMove.followRoomRules = patch.followRoomRules;

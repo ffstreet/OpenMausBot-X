@@ -43,8 +43,11 @@ it("expands a paired person's room skill to the room copy and leaves an API send
 
     const roomPreview = `/api/groups/${group.id}/skills/${name}/preview?threadId=${group.threadId}`;
     const botPreview = `/api/bots/${bot.id}/skills/${name}/preview`;
-    expect(await api("GET", roomPreview, undefined, token)).toMatchObject({ copies: [{ text: skill("jade") }] });
+    expect(await api("GET", roomPreview, undefined, token)).toMatchObject({ copies: [{ path: skillPath, text: skill("jade") }] });
     expect(await api("GET", botPreview, undefined, token)).toEqual({ copies: [{ text: skill("amber") }] });
+    expect(await api("GET", roomPreview + "&paths=1", undefined, token)).toEqual({ copies: [{ path: skillPath, bots: ["Room skill Bot"] }] });
+    const noRoomSkill = await fetch(`${url}${roomPreview.replace(group.threadId, bot.id)}&paths=1`, { headers: { authorization: `Bearer ${token}` } });
+    expect(noRoomSkill.status).toBe(404);
     const unrelated = await fetch(`${url}${botPreview}?threadId=${group.threadId}`, { headers: { authorization: `Bearer ${token}` } });
     expect(unrelated.status).toBe(404);
 

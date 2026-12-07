@@ -1,10 +1,9 @@
-import type { GroupTask as GroupTaskRecord } from "../shared/wire.ts";
 import { roomModelMessages } from "./room-model-context.ts";
 import { newId } from "./contracts.ts";
 import * as mdb from "./message-db.ts";
-import type { BotRecord, Message, TaskRecord } from "./store.ts";
+import type { BotRecord, GroupTaskRecord, Message, TaskRecord } from "./store.ts";
 import { buildTask } from "./task-record.ts";
-import { titleFromMessage } from "./thread-title.ts";
+import { groupForkTitle, titleFromMessage } from "./thread-title.ts";
 import type { ApprovalMode } from "../shared/approval-mode.ts";
 
 function forkHistory(path: Message[], sourceMessageId: string | undefined) {
@@ -27,8 +26,8 @@ function registerImportedFork<T extends { threadId: string }>(task: T, history: 
   }
 }
 
-export function createGroupFork(source: GroupTaskRecord, path: Message[], sourceMessageId: string | undefined,
-  register: (task: GroupTaskRecord) => void): GroupTaskRecord | null {
+export function createGroupFork(source: GroupTaskRecord, path: Message[], sourceMessageId: string | undefined, forkNumber: number,
+  register: (task: GroupTaskRecord & { forkNumber: number }) => void): GroupTaskRecord | null {
   const shared = roomModelMessages(path, source.conversationMove);
   const fork = forkHistory([...shared], sourceMessageId);
   if (!fork) return null;
@@ -41,9 +40,10 @@ export function createGroupFork(source: GroupTaskRecord, path: Message[], source
     }
   }
   const createdAt = Date.now();
-  const task: GroupTaskRecord = {
+  const task: GroupTaskRecord & { forkNumber: number } = {
     threadId: newId(),
-    title: titleFromMessage(history.at(-1)?.text ?? ""),
+    title: groupForkTitle(titleFromMessage(history.at(-1)?.text ?? ""), forkNumber),
+    forkNumber,
     createdAt,
     updatedAt: createdAt,
     origin: { threadId: source.threadId, messageId },

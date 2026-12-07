@@ -121,19 +121,20 @@ export function createComposerSkillRoutes(deps: {
     const room = visible.group(id) ? store.group(id) : undefined;
     if (!room || room.dm) return missing();
     const topic = asked ? store.groupTaskByThread(id, asked) : undefined;
-    if (asked && (!topic || visible.hides(asked))) return missing();
     const threadId = asked ?? room.threadId;
+    if ((asked && !topic) || visible.hides(threadId)) return missing();
+    const pathsOnly = url.searchParams.get("paths") === "1";
     const cwd = topic?.nextCwd ?? (topic?.pinnedCwd === undefined ? room.cwd : topic.pinnedCwd);
     const roomDir = cwd === room.cwd && !deps.privateFolder(threadId) ? cwd : null;
     const selectedBots = new Set(url.searchParams.getAll("botId"));
-    const copies = new Map<string, { text: string; bots: string[] }>();
+    const copies = new Map<string, { path: string; text?: string; bots: string[] }>();
     for (const botId of room.memberIds) {
       if (!visible.bot(botId) || (selectedBots.size && !selectedBots.has(botId))) continue;
       const bot = store.bot(botId);
       if (!bot) continue;
       const skill = deps.readSkill(bot, threadId, name, roomDir, topic?.modelSelection?.instanceId, true);
       if (!skill) continue;
-      const copy = copies.get(skill.file) ?? { text: skill.text, bots: [] };
+      const copy = copies.get(skill.file) ?? { path: skill.file, ...(pathsOnly ? {} : { text: skill.text }), bots: [] };
       copy.bots.push(bot.name);
       copies.set(skill.file, copy);
     }

@@ -98,10 +98,11 @@ it("forks bot and room conversations through the public API and keeps a fork aft
     const roomAnchor = (await messages(roomThreadId)).find((message) => message.role === "user" && message.text === "Room question")!;
     const roomFork = await api("POST", roomForkPath, { messageId: roomAnchor.id });
     expect(roomFork.status).toBe(201);
+    expect(roomFork.body.task.title).toBe("Room question fork-1");
     expect(roomFork.body.task.origin).toEqual({ threadId: roomThreadId, messageId: roomAnchor.id });
     const roomLatest = (await messages(roomThreadId)).findLast((message) => message.role === "bot" && message.kind === "text")!;
     expect(await api("POST", roomForkPath, { latest: true })).toMatchObject({
-      status: 201, body: { task: { origin: { threadId: roomThreadId, messageId: roomLatest.id } } },
+      status: 201, body: { task: { title: expect.stringMatching(/ fork-2$/), origin: { threadId: roomThreadId, messageId: roomLatest.id } } },
     });
     expect((await api("POST", `/api/groups/${room.id}/read`)).status).toBe(200);
     expect((await api("POST", `/api/groups/${room.id}/read`, { threadId: roomFork.body.task.threadId })).status).toBe(200);

@@ -329,7 +329,7 @@ export function Composer({
 
   const slash = composerSlashTrigger(text, caret);
   const locale = activeLocale();
-  const skill = useComposerSkillLinks({ draftId, text, bot, group, members, threadId: onSendGroup || isNewChatThread(threadId) ? "" : threadId, menuOpen: Boolean(slash) && slash?.start !== dismissedSlashAt, picks });
+  const skill = useComposerSkillLinks({ text, bot, group, members, threadId: onSendGroup || isNewChatThread(threadId) ? "" : threadId, menuOpen: Boolean(slash) && slash?.start !== dismissedSlashAt, picks });
   const canLearn = skillAuthoringEnabled(state.config) && !isPlaceId(bot?.id) &&
     (group ? (members ?? []).some((member) => supportsAgents(state.instances, member)) : supportsAgents(state.instances, bot));
   const commandCandidates = useMemo(() => {
@@ -840,7 +840,7 @@ export function Composer({
           )}
           <MentionTextarea
           wrapperClassName={stacked ? "basis-full" : undefined} ghost={suggestion.text ? <SuggestedReplyGhost text={suggestion.text} onUse={suggestion.accept} /> : undefined}
-          inputRef={inputRef} {...composerFocus} skillLinks={skill.links} onOpenSkill={skill.open}
+          inputRef={inputRef} {...composerFocus} skillLinks={skill.links}
           peers={[...(group ? [...(members ?? []), ...(group.dm ? [] : [...departmentChoices(members ?? []), ...teamDepartmentChoices(bots, state.departmentMeta.members, departmentChoices(members ?? []))]) ] : [...bots.filter((member) => member.id !== bot?.id), ...teamDepartmentChoices(bots, state.departmentMeta.members)]), ...teammates.peers]}
           everyone={Boolean(group && !group.dm)}
           dir="auto"
@@ -994,7 +994,7 @@ export function Composer({
       <div className="pointer-events-auto">
       {approvalDialogs}
       </div>
-      {skill.preview}{threadCommandDialog}
+      {threadCommandDialog}
     </div>
   );
 }

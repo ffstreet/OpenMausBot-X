@@ -17,7 +17,7 @@ interface RoomProjectionDeps {
 
 export function projectRoom(record: GroupRecord, deps: RoomProjectionDeps): WireGroup {
   // The organization library's part hashes stay server-side.
-  const { installedPackage: _installedPackage, ...group } = record;
+  const { installedPackage: _installedPackage, lastForkNumber: _lastForkNumber, ...group } = record;
   let usage: WireGroup["usage"];
   try { usage = deps.usage(group.threadId); } catch {}
   const openHandoffs = deps.openHandoffs(group.id);
