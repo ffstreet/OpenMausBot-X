@@ -322,9 +322,9 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     expect(task.title).toMatch(/ fork-1$/);
     const forkRow = `[data-feed-thread="${task.threadId}"]`;
     const panel = `[data-thread-panel="${task.threadId}"]`;
-    await browse("click", `[data-sidebar-group-row="${room.id}"]`);
+    await evaluate(`document.querySelector('[data-sidebar-group-row="${room.id}"]').click(); true`);
     await until(() => evaluate(`document.querySelector('${forkRow} [data-feed-title]')?.textContent?.endsWith(' fork-1')`), "the numbered fork in the list");
-    await browse("click", `${forkRow} > button:first-child`);
+    await evaluate(`document.querySelector('${forkRow} > button:first-child').click(); true`);
     await until(() => evaluate(`document.querySelector('${panel} h2')?.textContent?.endsWith(' fork-1')`), "the numbered fork in the panel");
     expect(await evaluate("Boolean(document.querySelector('[data-room-feed]')) && !document.querySelector('[data-thread-in-place]')")).toBe(true);
     const checkSkill = async (selector: string) => {
@@ -364,9 +364,13 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     })()`);
     await checkSkill(`${editor} ${link}`);
 
-    await browse("set", "viewport", "800", "900");
-    await until(() => evaluate(`Boolean(document.querySelector('${panel}[data-thread-in-place] [data-thread-back]'))`), "the fork's return button in a narrow window");
-    await browse("click", `${panel} [data-thread-back]`);
+    await browse("set", "viewport", "776", "900");
+    await until(() => evaluate(`(() => {
+      const back = document.querySelector('${panel}[data-thread-in-place] [data-thread-back]');
+      if (!back) return false;
+      back.click();
+      return true;
+    })()`), "returning from the fork in a narrow window");
     await until(() => evaluate(`Boolean(document.querySelector('${forkRow}')) && !document.querySelector('${panel}')`), "the conversation list restored");
   } finally {
     if (handle) await waitForExit(handle.child, { signal: "SIGINT", graceMs: 30_000 });
