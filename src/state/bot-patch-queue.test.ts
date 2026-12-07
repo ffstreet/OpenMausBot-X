@@ -160,6 +160,7 @@ describe("bot patch queue", () => {
         sent.push(patch);
         return bot({
           ...patch,
+          imageModelSelection: patch.imageModelSelection ?? undefined,
           computer: patch.computer ?? undefined,
           remoteDesktopId: patch.remoteDesktopId ?? undefined,
           connectorTools: patch.connectorTools ?? undefined,

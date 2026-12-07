@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, stat, chmod, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
 import { execFile } from "node:child_process";
+import { release as kernelRelease } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -24,6 +25,8 @@ const sdkRoot = realpathSync(join(dirname(sdkEntry), ".."));
 const dependencyRoot = join(sdkRoot, "..", "..");
 const sdkPackage = JSON.parse(await readFile(join(sdkRoot, "package.json"), "utf8"));
 const expectedVersion = String(sdkPackage.version);
+// cua-driver requires macOS 15. On older hosts the checksummed archive is staged for newer systems.
+const driverRunsOnHost = Number(kernelRelease().split(".")[0]) >= 24;
 const release = {
   version: "0.63.3",
   file: "cua-driver-rs-0.63.3-darwin-universal-binary.tar.gz",
@@ -41,7 +44,7 @@ const reported = ({ version, why }) => (version ? `it reports ${version}` : why)
 async function officialBinary() {
   const cache = join(root, "node_modules", ".cache", "openmausbot", `cua-driver-${release.version}`);
   const cachedBinary = join(cache, "cua-driver");
-  if (existsSync(cachedBinary) && (await probeCuaVersion(cachedBinary, { attempts: 1 })).version === expectedVersion) return cachedBinary;
+  if (driverRunsOnHost && existsSync(cachedBinary) && (await probeCuaVersion(cachedBinary, { attempts: 1 })).version === expectedVersion) return cachedBinary;
 
   await rm(cache, { recursive: true, force: true });
   await mkdir(cache, { recursive: true });
@@ -58,9 +61,11 @@ async function officialBinary() {
   await writeFile(archive, bytes);
   await run("/usr/bin/tar", ["-xzf", archive, "-C", cache, "cua-driver"]);
   await chmod(cachedBinary, 0o755);
-  const probe = await probeCuaVersion(cachedBinary);
-  if (probe.version !== expectedVersion) {
-    throw new Error(`downloaded CUA Driver passed its sha256 check but did not report version ${expectedVersion}: ${reported(probe)}`);
+  if (driverRunsOnHost) {
+    const probe = await probeCuaVersion(cachedBinary);
+    if (probe.version !== expectedVersion) {
+      throw new Error(`downloaded CUA Driver passed its sha256 check but did not report version ${expectedVersion}: ${reported(probe)}`);
+    }
   }
   return cachedBinary;
 }
@@ -85,7 +90,7 @@ if (process.env.CUA_DRIVER_PATH) {
     }
   };
   binary =
-    existsSync(installed) && (await probeCuaVersion(installed, { attempts: 1 })).version === expectedVersion && (await installedUniversal())
+    driverRunsOnHost && existsSync(installed) && (await probeCuaVersion(installed, { attempts: 1 })).version === expectedVersion && (await installedUniversal())
       ? installed
       : await officialBinary();
 }

@@ -4,10 +4,10 @@ import type { GroupRecord, Store } from "../store.ts";
 import type { StoppedContinuation } from "./stopped-continuation.ts";
 
 type Speaker = { botId: string; name: string; color: string; since?: number };
-type Operation = { threadId: string; cancelled: boolean };
+type Operation = { threadId: string; cancelled: boolean; botIds: ReadonlySet<string> };
 
 export function roomWorkState(
-  store: Pick<Store, "group" | "groupTasks" | "patchGroup" | "markGroupThreadUnread" | "groupTaskByThread" | "patchGroupTask" | "setRoomActivity">,
+  store: Pick<Store, "groups" | "groupByThread" | "group" | "groupTasks" | "patchGroup" | "markGroupThreadUnread" | "groupTaskByThread" | "patchGroupTask" | "setRoomActivity">,
   speakers: Map<string, Speaker>,
   operations: ReadonlyMap<string, ReadonlySet<Operation>>,
   lock: Pick<RoomMemberLock, "threads">,
@@ -44,6 +44,23 @@ export function roomWorkState(
     return threads;
   }
 
+  function* activeGroupTurnsForBot(botId: string): Generator<{ group: GroupRecord; threadId: string }> {
+    const seen = new Set<string>();
+    for (const threadId of roomMemberThreads(botId)) {
+      const group = store.groupByThread(threadId);
+      if (!group) continue;
+      seen.add(threadId);
+      yield { group, threadId };
+    }
+    for (const group of store.groups) {
+      for (const operation of operations.get(group.id) ?? []) {
+        if (operation.cancelled || !operation.botIds.has(botId) || seen.has(operation.threadId)) continue;
+        seen.add(operation.threadId);
+        yield { group, threadId: operation.threadId };
+      }
+    }
+  }
+
   function settleRoomSpeaker(groupId: string | undefined, threadId: string, speaker?: { botId: string }): void {
     if (!speaker || speakers.get(threadId) !== speaker) return;
     speakers.delete(threadId);
@@ -51,7 +68,7 @@ export function roomWorkState(
     store.setRoomActivity(speaker.botId, threadId, "idle");
   }
 
-  return { groupThreadIsWorking, activeGroupSpeaker, groupIsWorking, roomMemberThreads, settleRoomSpeaker };
+  return { groupThreadIsWorking, activeGroupSpeaker, groupIsWorking, roomMemberThreads, activeGroupTurnsForBot, settleRoomSpeaker };
 }
 
 export function queueStoppedRoomTurn<Operation extends { requestMessageId?: string }>(

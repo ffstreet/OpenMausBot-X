@@ -8,7 +8,7 @@ export function createComputerPreviewRouting(deps: {
   plan(bot: BotRecord, thread?: string): { computer?: Surface | "off"; browser: boolean };
   vpsReady(bot: BotRecord): Promise<boolean>;
   vmReady(bot: BotRecord, thread?: string): Promise<boolean>;
-  localReady(bot: BotRecord): boolean;
+  localReady(bot: BotRecord, thread?: string): boolean;
 }) {
   function bot(id: string, url: URL) {
     const thread = url.searchParams.get("threadId");
@@ -23,7 +23,7 @@ export function createComputerPreviewRouting(deps: {
     if (plan.computer !== undefined) return plan.computer === "off" && plan.browser ? "browser" : plan.computer;
     if (bot.cloudBackend === "vps" && await deps.vpsReady(bot)) return "cloud";
     if (await deps.vmReady(bot, thread)) return "vm";
-    if (deps.localReady(bot)) return "local";
+    if (deps.localReady(bot, thread)) return "local";
     if (bot.cloudBackend === "vps") return "cloud";
     return plan.browser ? "browser" : "off";
   }
