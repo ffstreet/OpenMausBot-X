@@ -12013,7 +12013,7 @@ ROUTES.push(createConversationMoveRoutes({
       (room && (groupThreadIsWorking(room.id, threadId) || queuedChannelSends(threadId))) ||
       liveTurnByThread.has(threadId) || settlingTurns.has(threadId) || phoneSecretSubmissions.hasThread(threadId) ||
       coordinator.active().some((node) => node.threadId === threadId && !ENDED.has(node.status)) ||
-      routines?.isActiveThread(threadId) || routines?.listRoutines().some((routine) => routine.enabled &&
+      routines?.isActiveThread(threadId) || routines?.routineWhere((routine) => routine.enabled &&
         (routine.sourceThreadId === threadId || routine.resultsThreadId === threadId)));
   },
   changed: (threadId) => { roomSessions.forget(threadId); },
