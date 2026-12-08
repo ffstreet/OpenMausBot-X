@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useStoreDispatch } from "@/state/store-select";
 import { FolderOpen, Loader2, Trash2 } from "lucide-react";
 
-import type { TeamTemplate, TemplateDetails } from "../../shared/share-card";
+import type { TeamTemplate, TemplateImportPreview } from "../../shared/share-card";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { relativeTime } from "@/lib/memory";
@@ -10,6 +10,7 @@ import { addImport, addedLine, folderFiles, previewImport, removeTeamTemplate, t
 
 import { SETTINGS_INPUT } from "./SettingsPrimitives";
 import { TemplateDetailsBody, TemplateModal, useTeamTemplatesOwner } from "./TemplateCard";
+import { overwriteChoice, TemplateImportConflict } from "./TemplateImportConflict";
 
 /** "From Acme's templates": each one's name, kind, who added it and when; opening one previews it, and its owner or an
  * admin can remove it. */
@@ -69,7 +70,9 @@ export function ImportDialog({ initialUrl, onClose, onAdded }: { initialUrl?: st
   const [url, setUrl] = useState(initialUrl ?? "");
   const [giteaToken, setGiteaToken] = useState("");
   const [source, setSource] = useState<ImportSource | null>(null);
-  const [details, setDetails] = useState<TemplateDetails | null>(null);
+  const [previewed, setPreviewed] = useState<TemplateImportPreview | null>(null);
+  const [overwriteBotId, setOverwriteBotId] = useState<string>();
+  const { details, conflict } = previewed ?? {};
   const [busy, setBusy] = useState<"preview" | "add" | null>(null);
   const [error, setError] = useState("");
   const folderInput = useRef<HTMLInputElement>(null);
@@ -86,7 +89,9 @@ export function ImportDialog({ initialUrl, onClose, onAdded }: { initialUrl?: st
     setBusy("preview");
     setError("");
     try {
-      setDetails(await previewImport(next));
+      const result = await previewImport(next);
+      setPreviewed(result);
+      setOverwriteBotId(result.conflict?.targets[0]?.id);
       setSource(next);
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : t("templateImport.failed"));
@@ -112,7 +117,7 @@ export function ImportDialog({ initialUrl, onClose, onAdded }: { initialUrl?: st
     setBusy("add");
     setError("");
     try {
-      onAdded(addedLine(await addImport(source, dispatch)));
+      onAdded(addedLine(await addImport(source, dispatch, overwriteChoice(conflict, overwriteBotId))));
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : t("templateImport.failed"));
     } finally {
@@ -120,7 +125,8 @@ export function ImportDialog({ initialUrl, onClose, onAdded }: { initialUrl?: st
     }
   };
 
-  const back = () => { setDetails(null); setSource(null); setGiteaToken(""); setError(""); };
+  const back = () => { setPreviewed(null); setSource(null); setGiteaToken(""); setError(""); };
+  const confirmLabel = conflict ? (overwriteBotId ? "templateImport.overwrite" : "templateImport.createBot") : "templateImport.add";
   const spinner = <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />;
 
   return (
@@ -128,10 +134,13 @@ export function ImportDialog({ initialUrl, onClose, onAdded }: { initialUrl?: st
       footer={details ? <>
         <button type="button" className="ui-button ui-button-md" onClick={back} disabled={busy !== null}>{t("templateImport.back")}</button>
         <button type="button" data-import-add className="ui-button ui-button-md ui-button-primary" onClick={() => void add()} disabled={busy !== null}>
-          {busy === "add" && spinner}{t(busy === "add" ? "templateImport.adding" : "templateImport.add")}
+          {busy === "add" && spinner}{t(busy === "add" ? "templateImport.adding" : confirmLabel)}
         </button>
       </> : <button type="button" className="ui-button ui-button-md" onClick={onClose}>{t("common.cancel")}</button>}>
-      {details ? <TemplateDetailsBody details={details} /> : (
+      {details ? <>
+        {conflict && <TemplateImportConflict conflict={conflict} botId={overwriteBotId} onChange={setOverwriteBotId} disabled={busy !== null} />}
+        <TemplateDetailsBody details={details} />
+      </> : (
         <form data-import-form onSubmit={(event) => {
           event.preventDefault();
           if (url.trim() && busy === null) void preview({

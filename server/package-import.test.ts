@@ -60,6 +60,38 @@ afterEach(async () => {
   rmSync(home, { recursive: true, force: true });
 });
 
+it("keeps the original bot and removes new skills if a template overwrite fails", async () => {
+  const app = await installation();
+  const { store, deps, skills } = app;
+  const bot = store.createBot({ name: "Morgan", title: "My title", soul: "My instructions" }, { seedMessages: false });
+  const raw = fixture("full-team.v2.json");
+  const pkg = raw.package;
+  const entries = ["first", "second"].map((name) => ({
+    name, description: "Test skill", instructions: `---\nname: ${name}\ndescription: Test skill\n---\n\nTest.\n`,
+  }));
+  const document = app.parsePackageDocument({
+    ...raw, package: {
+      ...pkg, team: { name: "Morgan" }, agents: [{
+        key: "lead", name: "Morgan", title: "New title", soul: "New instructions",
+        appearance: { color: "green" }, skills: entries.map((entry) => entry.name),
+      }],
+      rooms: [], routines: [], connections: [], playbooks: [], presets: [], skills: { version: 1, entries },
+    },
+  });
+  const install = vi.fn<typeof skills.installSkill>()
+    .mockImplementationOnce(skills.installSkill)
+    .mockReturnValueOnce({ error: "test storage failure" });
+  expect(() => app.importer.importPackageDocument(document, {
+    trust: "file", mode: "add", noDepartment: true, overwriteBot: bot,
+  }, {
+    ...deps, skills: { ...deps.skills, install, list: skills.listSkills, remove: skills.removeSkill },
+  })).toThrow(/second.*test storage failure/);
+  expect(install).toHaveBeenCalledTimes(2);
+  expect(store.bots).toHaveLength(1);
+  expect(store.bot(bot.id)).toMatchObject({ title: "My title", soul: "My instructions" });
+  expect(skills.listSkills(bot.id)).toEqual([]);
+});
+
 describe("importing a whole team", () => {
   it("adds every part from a file: persona, picture, brief, Chief, rooms, paused routines, skills off, valueless connections, notes", async () => {
     const app = await installation({ servers: { crm: { type: "http", url: "https://existing.example.com", headers: { Authorization: "Bearer mine" }, enabled: true } } });

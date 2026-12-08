@@ -6,7 +6,7 @@ import { addImport, previewImport } from "@/lib/template-share";
 import { templateDetailsOf } from "@/lib/template-details";
 import { orgCardAction, orgPackagePreview, type OrgLibraryListing, type OrgLibraryPackage } from "@/lib/org-library";
 import type { PackageDocument } from "../../shared/package-format";
-import { COMMUNITY_REPOSITORY_URL, type TemplateDetails } from "../../shared/share-card";
+import { COMMUNITY_REPOSITORY_URL, type TemplateDetails, type TemplateImportPreview } from "../../shared/share-card";
 import type { Routine } from "@/lib/routines";
 import { openExternalLink } from "@/lib/app-links";
 import { api, type Bot, type Group } from "@/state/store";
@@ -19,6 +19,7 @@ import { ReadyBotGallery } from "./ReadyBotGallery";
 import { TeamCatalogCard } from "./TeamCatalogCard";
 import { OrgLibraryTab } from "./TeamLibraryPanelOrg";
 import { TemplateDetailsBody } from "./TemplateCard";
+import { overwriteChoice, TemplateImportConflict } from "./TemplateImportConflict";
 
 export interface TeamImportResult {
   name: string;
@@ -30,7 +31,7 @@ export interface TeamImportResult {
 /** What the preview is of: a community template folder (added through Import, as its link), an older community team
  * (its file, added as a file) or a package from the organization's library. */
 type Pending =
-  | { details: TemplateDetails; link: string; manifest?: undefined; org?: undefined }
+  | { link: string; conflict?: TemplateImportPreview["conflict"]; details: TemplateDetails; manifest?: undefined; org?: undefined }
   | { details: TemplateDetails; manifest: unknown; link?: undefined; org?: undefined }
   | { details: TemplateDetails; manifest?: undefined; link?: undefined; org: OrgLibraryPackage };
 
@@ -53,6 +54,7 @@ export function TeamLibraryPanel({
   const [catalogError, setCatalogError] = useState("");
   const [busySlug, setBusySlug] = useState<string | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
+  const [overwriteBotId, setOverwriteBotId] = useState<string>();
   const [importing, setImporting] = useState(false);
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
@@ -61,6 +63,8 @@ export function TeamLibraryPanel({
   const [orgBusy, setOrgBusy] = useState<string | null>(null);
   const [orgNotice, setOrgNotice] = useState("");
   const [orgError, setOrgError] = useState("");
+  const conflict = pending?.link ? pending.conflict : undefined;
+  const confirmLabel = conflict ? (overwriteBotId ? "templateImport.overwrite" : "templateImport.createBot") : "templates.addTeam";
 
   const loadCatalog = useCallback(async () => {
     setCatalogLoading(true);
@@ -141,7 +145,9 @@ export function TeamLibraryPanel({
       // A folder goes through Import, which adds a one-bot template without making it a department.
       const link = catalog ? catalogFolderLink(catalog.repositoryUrl, entry) : null;
       if (link) {
-        setPending({ details: await previewImport({ url: link }), link });
+        const preview = await previewImport({ url: link });
+        setOverwriteBotId(preview.conflict?.targets[0]?.id);
+        setPending({ ...preview, link });
         return;
       }
       const manifest: unknown = await api(`/api/team-library/teams/${entry.slug}`);
@@ -159,7 +165,7 @@ export function TeamLibraryPanel({
     try {
       let added: { bots: unknown[] }, connections = 0, presets = 0;
       if ("link" in from) {
-        const response = await addImport({ url: from.link }, dispatch);
+        const response = await addImport({ url: from.link }, dispatch, overwriteChoice(conflict, overwriteBotId));
         added = response;
         connections = response.appsToConnect ?? 0;
       } else {
@@ -300,7 +306,10 @@ export function TeamLibraryPanel({
         {pending ? (
           <>
             <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-4 sm:px-8">
-              <div className="max-w-2xl"><TemplateDetailsBody details={pending.details} /></div>
+              <div className="max-w-2xl">
+                {conflict && <TemplateImportConflict conflict={conflict} botId={overwriteBotId} onChange={setOverwriteBotId} disabled={importing} />}
+                <TemplateDetailsBody details={pending.details} />
+              </div>
               {error && <div role="alert" className="mt-4 rounded-lg bg-danger/10 px-3 py-2 text-[13px] text-danger">{error}</div>}
             </div>
             <footer className="flex items-center justify-end gap-3 border-t border-hairline/35 px-6 py-4 sm:px-8">
@@ -318,7 +327,7 @@ export function TeamLibraryPanel({
               ) : (
                 <button onClick={() => void importTeam(pending.link ? { link: pending.link } : { manifest: pending.manifest }, pending.details.name)} disabled={importing} className={primary}>
                   {importing && <Loader2 size={15} className="animate-spin" />}
-                  {importing ? t("templates.importing") : t("templates.addTeam")}
+                  {t(importing ? "templates.importing" : confirmLabel)}
                 </button>
               )}
             </footer>
