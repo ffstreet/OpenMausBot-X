@@ -7,18 +7,20 @@ export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "burst" | "for
 
 export type ComposerSlashCommand =
   | { kind: "command"; id: ComposerSlashCommandId; label: `/${ComposerSlashCommandId}`; description: string; aliases?: readonly string[] }
-  | { kind: "skill"; id: string; label: `/${string}`; description: string };
+  | { kind: "skill"; id: string; label: `/${string}`; description: string; path?: string; choice?: string };
 
 export interface SlashSkill {
   name: string;
   description: string;
+  path?: string;
+  choice?: string;
 }
 
 export function skillSlashCommands(skills: readonly SlashSkill[]): ComposerSlashCommand[] {
   return skills
     .filter((skill) => offersSkillCommand(skill.name))
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((skill) => ({ kind: "skill", id: skill.name, label: `/${skill.name}`, description: skill.description }));
+    .map(({ name, ...skill }) => ({ kind: "skill", id: name, label: `/${name}`, ...skill }));
 }
 
 export function slashCommandMatches(command: ComposerSlashCommand, query: string): boolean {

@@ -141,16 +141,16 @@ export function applyRoomFolderPatch(
 }
 
 export function roomSkillTurnNotes(
-  group: { cwd?: unknown; projectTrust?: RoomTrustRecord },
+  group: { cwd?: unknown; dm?: unknown; projectTrust?: RoomTrustRecord },
   turnCwd: unknown,
   worksInWorkspace: boolean,
-  note: (dir: string) => string,
+  note: (dir: string | null) => string,
   text: string,
 ): { dir: string | null; untrusted: boolean; tail: string } {
   const dir = turnCwd && group.cwd && turnCwd === group.cwd ? (group.cwd as string) : null;
   const harness = dir ? roomTrustState(dir, group.projectTrust) : undefined;
   const untrusted = harness?.state === "unconfirmed" || harness?.state === "changed";
-  const noteText = worksInWorkspace && dir ? note(dir) : "";
+  const noteText = worksInWorkspace && (dir || !group.dm) ? note(dir) : "";
   const tail = noteText && noteText !== text ? `\n\n${noteText}` : "";
   return { dir, untrusted, tail };
 }

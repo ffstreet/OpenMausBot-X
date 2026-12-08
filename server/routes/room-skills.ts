@@ -31,8 +31,11 @@ export interface RoomSkillEntry {
 }
 
 export interface RoomSkillsRouteDeps {
-  store: Pick<Store, "group" | "bot">;
+  store: Pick<Store, "group" | "bot" | "groupTaskByThread">;
+  visibleFor(auth: RequestAuth): VisibleSet;
+  privateFolder(threadId: string): boolean;
   roomMemberSkills(bot: BotRecord, roomDir: string | null, threadId?: string): Array<SkillListing & { origin?: string; modelOnly?: true }>;
+  roomSkillChoices(bot: BotRecord, threadId: string, roomDir: string | null, instance?: { instanceId: string; driverKind: string }): Array<Pick<RoomSkillEntry, "name" | "description" | "origin"> & { file: string; choice: string }>;
   instanceOf(instanceId: string): { instanceId: string; driverKind: string } | undefined;
 }
 
@@ -41,18 +44,41 @@ const ORIGIN_RANK: Record<RoomSkillEntry["origin"], number> = { room: 0, private
 
 export function createRoomSkillsRoutes(deps: RoomSkillsRouteDeps): RouteHandler {
   const { store } = deps;
-  return async ({ res, path, method, json }) => {
+  return async ({ auth, res, path, method, json, url }) => {
     const m = path.match(/^\/api\/rooms\/([\w-]+)\/skills$/);
     if (m && method === "GET") {
       const room = store.group(m[1]!);
-      if (!room || room.dm) return json(res, 404, { error: "no such room" });
+      const visible = deps.visibleFor(auth);
+      if (!room || room.dm || !visible.group(room.id)) return json(res, 404, { error: "no such room" });
       const roomDir = room.cwd ?? null;
+      if (url.searchParams.get("choices") === "1") {
+        const asked = url.searchParams.get("threadId");
+        const threadId = asked || room.threadId;
+        const topic = asked ? store.groupTaskByThread(room.id, asked) : undefined;
+        if ((asked && !topic) || visible.hides(threadId)) return json(res, 404, { error: "no such room topic" });
+        const cwd = topic?.nextCwd ?? (topic?.pinnedCwd === undefined ? roomDir : topic.pinnedCwd);
+        const project = cwd === roomDir && !deps.privateFolder(threadId) ? roomDir : null;
+        const choices = new Map<string, { name: string; description: string; origin: RoomSkillEntry["origin"]; file: string; choice: string; unavailableReason?: string }>();
+        for (const id of room.memberIds) {
+          const bot = visible.bot(id) ? store.bot(id) : undefined;
+          if (!bot) continue;
+          const instance = deps.instanceOf(topic?.modelSelection?.instanceId ?? bot.modelSelection.instanceId);
+          const usable = instance && supportsWorkspaceFiles(instance.driverKind);
+          for (const { name, description, origin, file, choice } of deps.roomSkillChoices(bot, threadId, project, instance)) {
+            const key = `${name}@${choice}`;
+            if (!choices.has(key) || usable) choices.set(key, { name, description, origin, file, choice, ...(!usable ? { unavailableReason: "none of this room's engines can read files" } : {}) });
+          }
+        }
+        const skills = [...choices.values()]
+          .sort((a, b) => a.name.localeCompare(b.name) || ORIGIN_RANK[a.origin] - ORIGIN_RANK[b.origin] || a.file.localeCompare(b.file));
+        return json(res, 200, { skills });
+      }
       const harness = roomDir
         ? { files: roomHarnessFiles(roomDir), state: roomTrustState(roomDir, room.projectTrust).state }
         : undefined;
       const entries = new Map<string, RoomSkillEntry>();
       for (const id of room.memberIds) {
-        const bot = store.bot(id);
+        const bot = visible.bot(id) ? store.bot(id) : undefined;
         if (!bot) continue;
         const driver = deps.instanceOf(bot.modelSelection.instanceId)?.driverKind;
         const level: RoomSkillMember["level"] = driver === "claudeAgent" || driver === "codex" ? "native"
@@ -97,7 +123,7 @@ export function createRoomSkillsRoutes(deps: RoomSkillsRouteDeps): RouteHandler 
 export function createComposerSkillRoutes(deps: {
   store: Pick<Store, "group" | "bot" | "groupTaskByThread" | "taskByThread">;
   visibleFor(auth: RequestAuth): VisibleSet;
-  readSkill(bot: BotRecord, threadId: string, name: string, roomDir?: string | null, instanceId?: string, privateOnly?: boolean): { file: string; text: string } | null;
+  readSkill(bot: BotRecord, threadId: string, name: string, roomDir?: string | null, instanceId?: string, privateOnly?: boolean, choice?: string): { file: string; text: string } | null;
   directInstance(botId: string, threadId: string): string | undefined;
   privateFolder(threadId: string): boolean;
 }): RouteHandler {
@@ -124,6 +150,8 @@ export function createComposerSkillRoutes(deps: {
     const threadId = asked ?? room.threadId;
     if ((asked && !topic) || visible.hides(threadId)) return missing();
     const pathsOnly = url.searchParams.get("paths") === "1";
+    const choice = url.searchParams.get("choice") ?? undefined;
+    if (choice !== undefined && !/^[a-f0-9]{16}$/.test(choice)) return missing();
     const cwd = topic?.nextCwd ?? (topic?.pinnedCwd === undefined ? room.cwd : topic.pinnedCwd);
     const roomDir = cwd === room.cwd && !deps.privateFolder(threadId) ? cwd : null;
     const selectedBots = new Set(url.searchParams.getAll("botId"));
@@ -132,7 +160,7 @@ export function createComposerSkillRoutes(deps: {
       if (!visible.bot(botId) || (selectedBots.size && !selectedBots.has(botId))) continue;
       const bot = store.bot(botId);
       if (!bot) continue;
-      const skill = deps.readSkill(bot, threadId, name, roomDir, topic?.modelSelection?.instanceId, true);
+      const skill = deps.readSkill(bot, threadId, name, roomDir, topic?.modelSelection?.instanceId, true, choice);
       if (!skill) continue;
       const copy = copies.get(skill.file) ?? { path: skill.file, ...(pathsOnly ? {} : { text: skill.text }), bots: [] };
       copy.bots.push(bot.name);

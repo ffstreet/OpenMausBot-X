@@ -17,7 +17,7 @@ export interface SkillCommand {
   request: string;
 }
 
-const LEADING_COMMAND = /^\/([a-z0-9-]+)(?:[.,;:!?)]+(?=\s|$))?(?:\s+|$)([\s\S]*)$/;
+const LEADING_COMMAND = /^\/([a-z0-9-]+(?:@[a-f0-9]{16})?)(?:[.,;:!?)]+(?=\s|$))?(?:\s+|$)([\s\S]*)$/;
 
 /** `/name` or `/name request` where name is one of `skills`; punctuation right after the name (`/name.`) ends it. Anything else,
  * including an engine's own slash command, is ordinary text. */
@@ -25,7 +25,7 @@ export function parseSkillCommand(text: string, skills: Iterable<string>): Skill
   const match = LEADING_COMMAND.exec(text.trimStart());
   if (!match) return null;
   const name = match[1]!;
-  if (!isSkillName(name) || BUILT_IN_SLASH_COMMANDS.includes(name)) return null;
+  if (!offersSkillCommand(name.split("@", 1)[0]!)) return null;
   for (const skill of skills) if (skill === name) return { name, request: match[2]!.trim() };
   return null;
 }
@@ -83,19 +83,20 @@ export function blankCode(text: string): string {
 
 /** Where a typed `/name` counts: the start of the text or after a space, ended by the end, a space, or punctuation with
  * one of those after it. */
-const SKILL_CALL = /(?:^|\s)\/([a-z0-9-]+)(?=$|\s|[.,;:!?)]+(?:$|\s))/g;
+const SKILL_CALL = /(?:^|\s)\/([a-z0-9-]+)(?:@([a-f0-9]{16}))?(?=$|\s|[.,;:!?)]+(?:$|\s))/g;
 
-export function skillMentionRanges(text: string): Array<{ name: string; start: number; end: number }> {
+export function skillMentionRanges(text: string): Array<{ name: string; reference: string; start: number; end: number }> {
   return [...blankCode(text).matchAll(SKILL_CALL)].flatMap((match) => {
     const name = match[1]!;
     const end = match.index + match[0].length;
-    return offersSkillCommand(name) ? [{ name, start: end - name.length, end }] : [];
+    const reference = match[2] ? `${name}@${match[2]}` : name;
+    return offersSkillCommand(name) ? [{ name, reference, start: end - reference.length, end }] : [];
   });
 }
 
 /** Each `/name` outside code, in order and once each. */
 export function skillMentions(text: string): string[] {
-  return [...new Set(skillMentionRanges(text).map(({ name }) => name))];
+  return [...new Set(skillMentionRanges(text).map(({ reference }) => reference))];
 }
 
 /**
@@ -106,7 +107,7 @@ export function skillMentions(text: string): string[] {
  */
 export function skillCalls(text: string, typed: string, ownStart = false): string[] {
   const leading = ownStart ? LEADING_COMMAND.exec(text.trimStart())?.[1] : undefined;
-  return [...new Set([...(leading && offersSkillCommand(leading) ? [leading] : []), ...skillMentions(typed)])];
+  return [...new Set([...(leading && offersSkillCommand(leading.split("@", 1)[0]!) ? [leading] : []), ...skillMentions(typed)])];
 }
 
 /** What the engine reads for a message that ran skills with `/name`: which SKILL.md to read and follow, then the
@@ -115,8 +116,9 @@ export function skillCommandTurnText(text: string, files: ReadonlyMap<string, st
   const names = skillCalls(text, typed, ownStart).filter((name) => files.has(name));
   if (!names.length) return text;
   const read = (name: string) => JSON.stringify(files.get(name));
+  const skillName = (reference: string) => reference.split("@", 1)[0]!;
   const lead = names.length === 1
-    ? `The user ran your ${names[0]} skill with /${names[0]}. Read ${read(names[0]!)} with your file tools and follow it for this turn.`
+    ? `The user ran your ${skillName(names[0]!)} skill with /${skillName(names[0]!)}. Read ${read(names[0]!)} with your file tools and follow it for this turn.`
     : `The user ran ${names.length} of your skills with ${names.map((name) => `/${name}`).join(", ")}. Read ` +
       `${names.map((name) => `${read(name)} for /${name}`).join(", ")} with your file tools and follow each for this turn.`;
   const leading = names.length === 1 ? parseSkillCommand(text, names) : null;

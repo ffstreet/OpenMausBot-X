@@ -59,13 +59,13 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
     return () => observer.disconnect();
   }, [inputRef, resize, sync]);
   const text = String(props.value ?? "");
-  const inlineLinks = skillLinks?.size ? skillMentionRanges(text).flatMap(({ name, start, end }) => {
-    const href = skillLinks.get(name);
+  const inlineLinks = skillLinks?.size ? skillMentionRanges(text).flatMap(({ name, reference, start, end }) => {
+    const href = skillLinks.get(reference);
     if (!href) return [];
     return [{ start: start - 1, end, node: <>
       <span aria-hidden="true" className="mention-editor-skill-prefix">/</span>
       <SkillReference key={href} name={name} href={href} className="mention-editor-skill-link pointer-events-auto relative underline underline-offset-2">
-        <BookOpen aria-hidden="true" className="absolute end-full top-1/2 me-px size-[0.75em] -translate-y-1/2" />{name}
+        <BookOpen aria-hidden="true" className="absolute end-full top-1/2 me-px size-[0.75em] -translate-y-1/2" />{reference}
       </SkillReference>
     </> }];
   }) : [];

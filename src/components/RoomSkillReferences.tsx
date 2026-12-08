@@ -15,8 +15,13 @@ export function RoomSkillReferences({ groupId, threadId, children }: {
   const links = useMemo(() => {
     if (!groupId) return NO_SKILL_LINKS;
     const query = new URLSearchParams({ threadId });
-    return new Map(skills.map(({ name }) =>
-      [name, `/api/groups/${groupId}/skills/${encodeURIComponent(name)}/preview?${query}`]));
+    const links = new Map<string, string>();
+    for (const { name, choice } of skills) {
+      const href = `/api/groups/${groupId}/skills/${encodeURIComponent(name)}/preview?${query}`;
+      links.set(name, href);
+      if (choice) links.set(`${name}@${choice}`, `${href}&choice=${encodeURIComponent(choice)}`);
+    }
+    return links;
   }, [groupId, skills, threadId]);
   return <RoomSkillContext.Provider value={links}>{children}</RoomSkillContext.Provider>;
 }
@@ -24,13 +29,13 @@ export function RoomSkillReferences({ groupId, threadId, children }: {
 export function useRoomSkillTextLinks() {
   const links = useContext(RoomSkillContext);
   if (!links.size) return undefined;
-  return (text: string): InlineTextLink[] => skillMentionRanges(text).flatMap(({ name, start, end }) => {
-    const href = links.get(name);
+  return (text: string): InlineTextLink[] => skillMentionRanges(text).flatMap(({ name, reference, start, end }) => {
+    const href = links.get(reference);
     return href ? [{ start: start - 1, end, node: <SkillReference name={name} href={href} className={LINK_CLASS}>/{name}</SkillReference> }] : [];
   });
 }
 
 export function RoomMarkdownSkill({ name, children }: { name: string; children: ReactNode }) {
   const href = useContext(RoomSkillContext).get(name);
-  return href ? <SkillReference name={name} href={href} className={LINK_CLASS}>{children}</SkillReference> : children;
+  return href ? <SkillReference name={name.split("@", 1)[0]!} href={href} className={LINK_CLASS}>/{name.split("@", 1)[0]}</SkillReference> : children;
 }

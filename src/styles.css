@@ -2056,6 +2056,20 @@ body {
 [data-settings-highlight] {
   animation: settings-highlight 1.2s ease-out;
 }
+@media (hover: hover) {
+  .composer-skill-path:hover > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .composer-skill-path:not([data-reduced-motion="true"] *):hover > span {
+    width: max-content;
+    white-space: nowrap;
+  }
+}
+
 @keyframes settings-highlight {
   from { background-color: var(--color-menu-active); }
   to { background-color: transparent; }

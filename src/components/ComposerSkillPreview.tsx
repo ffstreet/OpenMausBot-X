@@ -30,8 +30,14 @@ export function useComposerSkillLinks({ text, bot, group, members, threadId, men
       const routing = moved && !moved.followRoomRules ? { defaultResponder: { kind: "member" as const, botId: moved.botId } } : group;
       for (const member of roomRouteForComposer(text, members, routing, picks.ids(text)).responders) query.append("botId", member.id);
     }
-    for (const { name } of skills) {
+    for (const { name, choice } of skills) {
       if (names.includes(name)) links.set(name, `/api/${scope}/skills/${encodeURIComponent(name)}/preview?${query}`);
+      const reference = `${name}@${choice}`;
+      if (choice && names.includes(reference)) {
+        const selected = new URLSearchParams(query);
+        selected.set("choice", choice);
+        links.set(reference, `/api/${scope}/skills/${encodeURIComponent(name)}/preview?${selected}`);
+      }
     }
   }
   return { skills, links };

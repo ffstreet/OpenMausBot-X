@@ -423,7 +423,7 @@ export function Composer({
     if (!slash || !command) return;
     if (command.id === "skills") { setSkillsOverviewOpen((open) => !open); setDismissedSlashAt(slash.start); return; }
     const spaceAfter = /^\s/.test(text.slice(slash.end)) ? "" : " ";
-    const replacement = command.kind === "skill" ? `${command.label}${spaceAfter}`
+    const replacement = command.kind === "skill" ? `${command.label}${command.choice ? `@${command.choice}` : ""}${spaceAfter}`
       : builtInCommandText(command.id);
     const next = replaceComposerSlashTrigger(text, slash, replacement);
     editText(next.text);

@@ -1,9 +1,31 @@
-import type { RefObject } from "react";
+import { useRef, type RefObject } from "react";
 import { BookOpen, GitFork, MessageCircleQuestion, Sparkles, Target } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { ComposerSlashCommand } from "@/lib/composer-commands";
 import type { MenuMotion } from "./MenuMotion";
+
+function SkillPath({ path }: { path: string }) {
+  const animation = useRef<Animation | null>(null);
+  return <span
+    dir="ltr"
+    title={path}
+    className="composer-skill-path block overflow-hidden text-[11px] text-ink-secondary"
+    onMouseEnter={({ currentTarget }) => {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || currentTarget.closest('[data-reduced-motion="true"]')) return;
+      const line = currentTarget.firstElementChild!;
+      const distance = line.scrollWidth - currentTarget.clientWidth;
+      if (distance <= 0) return;
+      const travel = distance / 0.085;
+      animation.current = line.animate([
+        { transform: "translateX(0)", offset: 0 },
+        { transform: `translateX(-${distance}px)`, offset: travel / (travel + 3000) },
+        { transform: `translateX(-${distance}px)`, offset: 1 },
+      ], { duration: travel + 3000 });
+    }}
+    onMouseLeave={() => animation.current?.cancel()}
+  ><span className="block truncate">{path}</span></span>;
+}
 
 /** The composer's / list: room commands like /goal, then the bot's skills. */
 export function SlashCommandMenu({ listRef, motion, commands, highlight, onPick, onHighlight }: {
@@ -27,7 +49,7 @@ export function SlashCommandMenu({ listRef, motion, commands, highlight, onPick,
       </div>
       {commands.map((command, index) => (
         <button
-          key={`${command.kind}:${command.id}`}
+          key={`${command.kind}:${command.id}${command.kind === "skill" && command.choice ? `@${command.choice}` : ""}`}
           data-command-index={index}
           type="button"
           role="option"
@@ -63,6 +85,7 @@ export function SlashCommandMenu({ listRef, motion, commands, highlight, onPick,
             <span className="block truncate text-xs text-ink-secondary">
               {command.description}
             </span>
+            {command.kind === "skill" && command.path && <SkillPath path={command.path} />}
           </span>
         </button>
       ))}

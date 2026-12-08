@@ -10,6 +10,10 @@ import { newChatThreadId } from "@/state/new-chat";
 
 const dispatch = vi.hoisted(() => vi.fn());
 const announceArchiveNotice = vi.hoisted(() => vi.fn());
+const roomSkills = vi.hoisted(() => [
+  { name: "standup", description: "The project checklist.", path: "/project/.agents/skills/standup/SKILL.md", choice: "0123456789abcdef" },
+  { name: "standup", description: "The global checklist.", path: "/home/.agents/skills/standup/SKILL.md", choice: "fedcba9876543210" },
+]);
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("./bot-archive", () => ({ announceArchiveNotice }));
 vi.mock("@/state/store", async (importOriginal) => {
@@ -29,7 +33,7 @@ vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("@/lib/use-slash-skills", () => ({
   useSlashSkills: (_botId: string | undefined, _threadId: string, active: boolean) =>
     active ? [{ name: "standup", description: "Writes the weekly standup note." }, { name: "fork-release", description: "Prepares a release." }] : [],
-  useRoomSlashSkills: () => [],
+  useRoomSlashSkills: (groupId: string | undefined, _threadId: string, active: boolean) => groupId && active ? roomSkills : [],
 }));
 vi.mock("./CallView", () => ({ CallButton: () => null }));
 const sideApi = vi.hoisted(() => vi.fn());
@@ -373,6 +377,22 @@ describe("the / menu in the composer", () => {
     press(again, "Enter");
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "sendGroup", groupId: room.id, text: "/new ship the notes" }));
     restoreComposerDraft(roomDraft, { text: "", attachments: [] });
+  });
+
+  it("offers both copies of a room skill and sends the selected path's reference", () => {
+    const room: Group = {
+      id: "copy-room", threadId: "copy-thread", name: "Launch", memberIds: [bot.id],
+      defaultResponder: { kind: "member", botId: bot.id }, bulletin: "", unread: false, createdAt: 1, messages: [],
+    };
+    flushSync(() => root.render(createElement(Composer, { group: room, members: [bot] })));
+    const input = fillOn(`group:${room.id}:${room.threadId}`, "/standup");
+    expect(labels()).toEqual(["/standup", "/standup"]);
+    expect(options().map((option) => option.querySelector(".composer-skill-path")?.getAttribute("title"))).toEqual(roomSkills.map(({ path }) => path));
+    press(input, "ArrowDown");
+    press(input, "Enter");
+    expect(input.value).toBe("/standup@fedcba9876543210 ");
+    press(input, "Enter");
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "sendGroup", text: "/standup@fedcba9876543210" }));
   });
 
   it("archives the conversation on /archive, with Undo", () => {

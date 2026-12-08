@@ -20,11 +20,11 @@ export function remarkSkillReferences() {
       if (!ranges.length) return [child];
       const parts: MarkdownNode[] = [];
       let last = 0;
-      for (const { name, start, end } of ranges) {
+      for (const { reference, start, end } of ranges) {
         if (last < start - 1) parts.push({ type: "text", value: text.slice(last, start - 1) });
         parts.push({
           type: "skillReference",
-          data: { hName: "span", hProperties: { "data-room-skill": name } },
+          data: { hName: "span", hProperties: { "data-room-skill": reference } },
           children: [{ type: "text", value: text.slice(start - 1, end) }],
         });
         last = end;

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 
 import { offersSkillCommand, skillCalls, skillCommandTurnText } from "../../shared/skill-command.ts";
@@ -79,6 +79,8 @@ export interface SkillsLibraryHostDeps {
 
 /** The engine instance a turn runs on. */
 type TurnInstance = { instanceId: string; driverKind: string };
+
+type RoomSkillChoice = SkillListing & { origin: "room" | "private" | "library" | "imported" | "native"; file: string; choice: string };
 
 type UndoResult =
   | { claimed: true; state: "undone" }
@@ -338,6 +340,38 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     ];
   };
 
+  const roomSkillChoices = (bot: BotRecord, threadId: string, roomDir: string | null, instance = deps.instanceOf?.(bot.modelSelection.instanceId), names?: ReadonlySet<string>): RoomSkillChoice[] => {
+    const assigned = skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined;
+    const own = resolveBotSkills(bot.id, assigned);
+    const wanted = (name: string) => !names || names.has(name);
+    const managed = enabledSkillFiles(bot.id, own.filter((skill) => wanted(skill.name)).map((skill) => skill.name), assigned);
+    const privateNames = new Set(listSkills(bot.id).map((skill) => skill.name));
+    const choices: RoomSkillChoice[] = [];
+    const add = (skill: SkillListing, origin: RoomSkillChoice["origin"], file?: string) => {
+      if (!file || !skill.enabled || !wanted(skill.name) || !offersSkillCommand(skill.name)) return;
+      const choice = createHash("sha256").update(file).digest("hex").slice(0, 16);
+      choices.push({ ...skill, origin, file, choice });
+    };
+    for (const skill of own) add(skill, privateNames.has(skill.name) ? "private" : "library", managed.get(skill.name));
+    const globalNames = new Set(own.map((skill) => skill.name));
+    const imports = importedSkillListings(bot.id, globalNames);
+    const importedFiles = new Map(importsFor(bot, assigned, instance).map((skill) => [skill.name, skill.file]));
+    for (const skill of imports) {
+      const file = importedFiles.get(skill.name);
+      add(skill, "imported", file);
+      if (file || !skill.enabled) globalNames.add(skill.name);
+    }
+    for (const skill of nativesFor(bot, threadId, instance, null)) {
+      if (!globalNames.has(skill.name)) add(nativeSkillListing(skill, isNativeSkillEnabled(bot.id, skill.name)), "native", skill.file);
+    }
+    if (roomDir) {
+      for (const skill of projectFor(bot, threadId, roomDir, instance, { includeNative: true })) {
+        if (!skill.modelOnly) add(projectSkillListing(skill), "room", skill.file);
+      }
+    }
+    return choices;
+  };
+
   const commandSkillFiles = (bot: BotRecord, threadId: string, mentioned: readonly string[], instance?: TurnInstance, privateOnly = false, roomDir?: string | null) => {
     const assigned = skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined;
     const roomProject = roomDir ? projectInUse(bot, threadId, roomDir, instance ?? deps.instanceOf?.(bot.modelSelection.instanceId), assigned, roomDir) : [];
@@ -363,10 +397,12 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     return { files, burgers };
   };
 
-  const composerSkillFile = (bot: BotRecord, threadId: string, name: string, roomDir?: string | null, instanceId = bot.modelSelection.instanceId, privateOnly = false) => {
+  const composerSkillFile = (bot: BotRecord, threadId: string, name: string, roomDir?: string | null, instanceId = bot.modelSelection.instanceId, privateOnly = false, choice?: string) => {
     if (!offersSkillCommand(name)) return null;
-    const { files } = commandSkillFiles(bot, threadId, [name], deps.instanceOf?.(instanceId), privateOnly, roomDir);
-    const file = files.get(name);
+    const instance = deps.instanceOf?.(instanceId);
+    const file = choice
+      ? roomSkillChoices(bot, threadId, roomDir ?? null, instance, new Set([name])).find((skill) => skill.choice === choice)?.file
+      : commandSkillFiles(bot, threadId, [name], instance, privateOnly, roomDir).files.get(name);
     const text = file ? readFileNoFollow(file, SKILL_FILE_MAX_BYTES)?.toString("utf8") : undefined;
     return file && text !== undefined ? { file, text } : null;
   };
@@ -433,6 +469,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     readBotSkillFile,
     readBotSkillFiles,
     roomMemberSkills,
+    roomSkillChoices,
     composerSkillFile,
 
     mode,
@@ -480,10 +517,29 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
      * past the start of the text. `privateOnly`: the conversation keeps a private folder, as `store.pinTaskCwd` is told. */
     expandSkillCommand(bot: BotRecord, threadId: string, text: string, instance?: TurnInstance, lines: ReadonlyArray<{ sendId?: string; text?: string }> = [], ownStart = false, privateOnly = false, roomDir?: string | null): string {
       const typed = typedWords(threadId, lines);
-      const mentioned = skillCalls(text, typed, ownStart);
-      if (!mentioned.length) return text;
+      const references = skillCalls(text, typed, ownStart);
+      const mentioned = roomDir === null ? [] : references.filter((reference) => !reference.includes("@"));
+      const choices = roomDir === undefined ? [] : references.filter((reference) => reference.includes("@"));
+      if (!mentioned.length && !choices.length) return text;
       const { files, burgers } = commandSkillFiles(bot, threadId, mentioned, instance, privateOnly, roomDir);
-      const expanded = skillCommandTurnText(text, files, typed, ownStart);
+      if (choices.length) {
+        const selected = new Set(choices);
+        const names = new Set(choices.map((reference) => reference.split("@", 1)[0]!));
+        for (const skill of roomSkillChoices(bot, threadId, roomDir ?? null, instance, names)) {
+          const reference = `${skill.name}@${skill.choice}`;
+          if (!selected.has(reference)) continue;
+          files.set(reference, skill.file);
+          if (skill.origin === "library" && skillBurgerEnabled(cfg)) {
+            const found = findWorkflowSkill(bot.id, skill.name);
+            if (found && !burgers.some(({ name }) => name === skill.name)) burgers.push({ name: skill.name, found });
+          }
+        }
+      }
+      const missing = choices.filter((reference) => !files.has(reference)).map((reference) => `/${reference.split("@", 1)[0]}`);
+      const selectedUnavailable = missing.length
+        ? `\n\nThe user selected a specific copy of ${missing.join(", ")} that is unavailable to this bot. Tell them and ask them to choose an available copy.`
+        : "";
+      const expanded = skillCommandTurnText(text, files, typed, ownStart) + selectedUnavailable;
       return burgers.length ? `${expanded}\n\n${burgers.map(({ name, found }) => `/${name} is a saved Skill Burger: run it with the run_workflow tool (name "${name}"), filling its args from the request, rather than by hand.${burgerInputs(found.workflow)}`).join(" ")}` : expanded;
     },
 
