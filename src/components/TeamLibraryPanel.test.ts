@@ -21,6 +21,6 @@ describe("TeamLibraryPanel", () => {
     expect(source).not.toContain("TeamGlyph");
     // Import keeps a one-bot template out of a department; an older team's file still goes through the team import.
     expect(source).toMatch(/previewImport\(\{ url: link \}\)/);
-    expect(source).toMatch(/addImport\(\{ url: from\.link \}, dispatch\)/);
+    expect(source).toMatch(/addImport\(\{ url: from\.link \}, dispatch, overwriteChoice\(conflict, overwriteBotId\)\)/);
   });
 });
