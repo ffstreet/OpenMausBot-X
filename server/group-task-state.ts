@@ -1,6 +1,7 @@
 import { groupForkTitle, UNTITLED_TASK } from "./thread-title.ts";
 import type { GroupTask } from "../shared/wire.ts";
 import { RegistrySaveError } from "./registry-save.ts";
+import { taskIn } from "./thread-lookup.ts";
 import { settleRoomThreadClose } from "./room-thread-close.ts";
 import type { GroupRecord, GroupTaskPatch, GroupTaskRecord, Store } from "./store.ts";
 
@@ -9,11 +10,11 @@ export function groupTasks(group: GroupRecord | undefined): GroupTask[] {
 }
 
 export function activeGroupTask(group: GroupRecord | undefined): GroupTask | undefined {
-  return group?.tasks?.find((task) => task.threadId === group.threadId);
+  return group ? taskIn(group.tasks, group.threadId) : undefined;
 }
 
 export function groupTaskByThread(group: GroupRecord | undefined, threadId: string): GroupTask | undefined {
-  return group?.dm ? undefined : group?.tasks?.find((task) => task.threadId === threadId);
+  return group?.dm ? undefined : taskIn(group?.tasks, threadId);
 }
 
 export function mirrorActiveGroupTask(group: GroupRecord, task: GroupTask): void {
@@ -36,7 +37,7 @@ export function migrateGroupTaskRead(group: GroupRecord, active: GroupTask): boo
 
 export function syncGroupReadPatch(group: GroupRecord, patch: Partial<Pick<GroupRecord, "unread" | "lastReadMessageId">>): void {
   if (group.dm) return;
-  const active = group.tasks?.find((task) => task.threadId === group.threadId);
+  const active = taskIn(group.tasks, group.threadId);
   if (patch.unread !== undefined) {
     if (active) active.unread = patch.unread;
     group.unread = Boolean(group.tasks?.some((task) => task.unread));

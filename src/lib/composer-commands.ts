@@ -3,7 +3,7 @@ import { blankCode, offersSkillCommand } from "../../shared/skill-command";
 /** A command that acts on the conversation itself instead of sending a message. */
 export type ComposerThreadCommand = "archive" | "delete" | "compact" | "context" | "new";
 
-export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "burst" | "fork" | "btw" | "skills" | ComposerThreadCommand;
+export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "burst" | "fork" | "btw" | "skills" | "refine" | ComposerThreadCommand;
 
 export type ComposerSlashCommand =
   | { kind: "command"; id: ComposerSlashCommandId; label: `/${ComposerSlashCommandId}`; description: string; aliases?: readonly string[] }
@@ -27,6 +27,14 @@ export function slashCommandMatches(command: ComposerSlashCommand, query: string
   const needle = query.toLowerCase();
   return !needle || command.id.startsWith(needle) || command.description.toLowerCase().includes(needle) ||
     (command.kind === "command" && Boolean(command.aliases?.some((alias) => alias.startsWith(needle))));
+}
+
+export function matchingSlashCommands(builtIns: readonly ComposerSlashCommand[], skills: readonly SlashSkill[], query: string): ComposerSlashCommand[] {
+  const reserved = new Set(builtIns.map((command) => command.id));
+  const available = [...builtIns, ...skillSlashCommands(skills).filter((command) => !reserved.has(command.id))];
+  const exact = query.toLowerCase();
+  return available.filter((command) => slashCommandMatches(command, query))
+    .sort((a, b) => Number(b.id === exact) - Number(a.id === exact));
 }
 
 export interface ComposerSlashTrigger {
