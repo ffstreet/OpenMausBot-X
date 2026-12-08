@@ -1,4 +1,4 @@
-import type { TeamTemplate, TemplateCard, TemplateDetails, TemplateRepoPublish } from "../../shared/share-card";
+import type { TeamTemplate, TemplateCard, TemplateDetails, TemplateImportOverwrite, TemplateImportPreview, TemplateRepoPublish } from "../../shared/share-card";
 import { SKILL_FILE_LIMITS, skillFilePathProblem } from "../../shared/skill-files";
 import { activeLocale, t } from "./i18n";
 import { api, type Action, type Bot, type Group } from "@/state/store";
@@ -24,6 +24,7 @@ export interface ImportedTemplate {
   groups?: Group[];
   routines?: Routine[];
   appsToConnect?: number;
+  overwrittenBotId?: string;
 }
 
 const post = (body: unknown) => ({ method: "POST", body: JSON.stringify(body) });
@@ -51,12 +52,15 @@ export const publishToRepo = (id: string, target: { repo: string; folder?: strin
   api<TemplateRepoPublish>(`/api/share/${encodeURIComponent(id)}/publish-repo`, post(target));
 
 export const previewImport = (source: ImportSource) =>
-  api<{ details: TemplateDetails }>("/api/share/import?preview=1", post(source)).then((answer) => answer.details);
+  api<TemplateImportPreview>("/api/share/import?preview=1", post(source));
 
-/** Adds the template as new bots alongside everything here and selects the first one. */
-export async function addImport(source: ImportSource, dispatch: (action: Action) => void): Promise<ImportedTemplate> {
-  const added = await api<ImportedTemplate>("/api/share/import", post(source));
-  for (const bot of added.bots) dispatch({ type: "botAdded", bot });
+export async function addImport(
+  source: ImportSource,
+  dispatch: (action: Action) => void,
+  overwrite?: TemplateImportOverwrite,
+): Promise<ImportedTemplate> {
+  const added = await api<ImportedTemplate>("/api/share/import", post(overwrite ? { ...source, overwrite } : source));
+  for (const bot of added.bots) dispatch({ type: bot.id === added.overwrittenBotId ? "botPatched" : "botAdded", bot });
   for (const group of added.groups ?? []) dispatch({ type: "groupPatched", group });
   for (const routine of added.routines ?? []) dispatch({ type: "routinePatched", routine });
   const first = added.bots.find((bot) => !bot.hidden);
@@ -64,7 +68,8 @@ export async function addImport(source: ImportSource, dispatch: (action: Action)
   return added;
 }
 
-export function addedLine(added: Pick<ImportedTemplate, "appsToConnect">): string {
+export function addedLine(added: Pick<ImportedTemplate, "appsToConnect" | "overwrittenBotId">): string {
+  if (added.overwrittenBotId) return t("templateImport.overwritten");
   const apps = added.appsToConnect ?? 0;
   return apps === 0 ? t("templateImport.added") : apps === 1 ? t("templateImport.addedAppOne") : t("templateImport.addedAppMany", { count: apps });
 }

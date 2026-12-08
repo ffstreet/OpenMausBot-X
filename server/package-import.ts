@@ -1,4 +1,3 @@
-// Packages are untrusted: import only adds new records, sets every privilege-bearing field itself, and rolls back on any failure.
 import { createHash, randomUUID } from "node:crypto";
 
 import { mcpServerNameError, mcpServerRoom, parseStoredMcpServer } from "./mcp-registry.ts";
@@ -7,6 +6,8 @@ import {
   ROOM_PARTS, roomReleaseValues, ROUTINE_PARTS, routineReleaseValues, scheduleValue, sha256Hex, TEAM_PARTS,
   type AgentPart, type PartPair, type TeamPart,
 } from "./package-parts.ts";
+import { profileSnapshot } from "./profile-revision.ts";
+import { recordProfileChange } from "./profile-versions.ts";
 import type { PresetRegistry } from "./presets.ts";
 import type { Routine, RoutineInput, RoutineManager } from "./routines.ts";
 import type { SkillListing, SkillPackageStamp } from "./skills.ts";
@@ -44,10 +45,12 @@ export interface ImportSkip { part: string; reason: ImportSkipReason }
 
 export interface PackageImportDeps {
   store: Store;
-  routines: Pick<RoutineManager, "create" | "remove"> & Partial<Pick<RoutineManager, "stampInstalledPackage">>;
+  routines: Pick<RoutineManager, "create" | "remove"> & Partial<Pick<RoutineManager, "stampInstalledPackage" | "listRoutines">>;
   skills: {
     install(botId: string, source: string, files: Array<{ path: string; content: string }>): SkillListing | { error: string };
     setEnabled(botId: string, name: string, enabled: boolean): SkillListing | { error: string };
+    list?(botId: string): SkillListing[];
+    remove?(botId: string, name: string): { removed: true } | { error: string };
     installOrg?(botId: string, source: string, skillMd: string, stamp: SkillPackageStamp): SkillListing | { error: string };
   };
   memory: {
@@ -90,6 +93,8 @@ export interface PackageImportOptions {
   visibility?: BotVisibility;
   /** A one-bot template: its bot joins no department, so no section, brief or Chief is made. */
   noDepartment?: boolean;
+  /** A local bot explicitly selected for a one-bot template overwrite. */
+  overwriteBot?: BotRecord;
   org?: OrgImportContext;
 }
 
@@ -226,15 +231,26 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
   const name = pkg?.name ?? (source.kind === "manifest" ? source.manifest.team.name : "");
   const teamName = pkg?.team?.name ?? name;
   const org = options.trust === "org" ? options.org : undefined;
+  const overwrite = options.overwriteBot;
+  if (overwrite && (!pkg || options.trust !== "file" || !options.noDepartment || pkg.agents.length !== 1 ||
+      pkg.rooms?.length || !deps.skills.list || !deps.skills.remove || !deps.routines.listRoutines)) {
+    throw new PackageImportError("invalid_package", "Only a single bot template can overwrite a bot.");
+  }
   const installId = pkg ? org?.installId ?? randomUUID() : undefined;
   const members = pkg
     ? pkg.agents.map((agent) => ({ member: memberFromAgent(agent), agent }))
     : (source as { manifest: ParsedTeamManifest }).manifest.team.members.map((member) => ({ member, agent: undefined }));
-  if (deps.maxBots !== undefined && store.bots.length + members.length > deps.maxBots) {
+  if (!overwrite && deps.maxBots !== undefined && store.bots.length + members.length > deps.maxBots) {
     throw new PackageImportError("too_many_bots", `This adds ${members.length} bots, and this workspace is limited to ${deps.maxBots} bots.`, 409);
   }
 
   const importedBots: BotRecord[] = [];
+  const addedSkills: string[] = [];
+  const existingSkills = new Set(overwrite ? deps.skills.list!(overwrite.id).map((skill) => skill.name) : []);
+  const existingRoutines = new Set(overwrite
+    ? deps.routines.listRoutines!().filter((routine) => routine.botId === overwrite.id).map((routine) => routine.name.trim().toLowerCase())
+    : []);
+  let overwriteProfile: Parameters<Store["patchBotProfile"]>[1] | undefined;
   const createdGroups: GroupRecord[] = [];
   const createdRoutines: Routine[] = [];
   const createdServers: string[] = [];
@@ -258,7 +274,7 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
 
     const serverForKey = new Map<string, string>();
     const connections: PackageImportResult["connections"] = [];
-    if (pkg?.connections?.length) {
+    if (!overwrite && pkg?.connections?.length) {
       const next: Record<string, unknown> = { ...deps.mcp.servers() };
       for (const connection of pkg.connections) {
         const part = `connections[${connection.key}]`;
@@ -296,7 +312,7 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
     const skillByName = new Map((pkg?.skills?.entries ?? []).map((skill) => [skill.name, skill]));
     for (const { member, agent } of members) {
       // importedMemberProfile is the authority boundary: persona fields only.
-      const created = store.createBot(
+      const created = overwrite ?? store.createBot(
         {
           ...importedMemberProfile(member, takenNames),
           modelSelection: selection,
@@ -333,8 +349,23 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
             ...(org ? { publisher: { ...org.publisher }, ref: org.ref, sha256: org.sha256 } : {}),
           }
         : undefined;
-      // No connected apps (absence would mean allowed) and no approval level: an imported bot starts at the defaults.
-      store.patchBot(created.id, {
+      if (overwrite) {
+        const profile = importedMemberProfile(member, new Set());
+        overwriteProfile = {
+          ...profile,
+          name: overwrite.name,
+          soul: profile.soul ?? "",
+          mascotExpression: profile.mascotExpression,
+          mascotBody: profile.mascotBody,
+          avatarUrl: avatar.avatarUrl,
+          avatarCrop: avatar.avatarCrop,
+          avatarZoom: undefined,
+          avatarFocusX: undefined,
+          avatarFocusY: undefined,
+          playbooks,
+        };
+      } else store.patchBot(created.id, {
+        // No connected apps (absence would mean allowed) and no approval level: an imported bot starts at the defaults.
         composio: false,
         connectorTools: {},
         // The publisher's choice, with no card: recording only keeps evidence in this workspace.
@@ -347,6 +378,7 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
         ...avatar,
       });
       for (const skillName of agent?.skills ?? []) {
+        if (existingSkills.has(skillName)) continue;
         const skill = skillByName.get(skillName);
         if (!skill) throw new Error(`Package skill "${skillName}" is unavailable`);
         // The organization channel names its own source, so ownership can never be forged.
@@ -355,8 +387,9 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
               { installId: org.installId, key: skill.name, release: pkg!.release, ...pair(skill.instructions, skill.instructions) })
           : deps.skills.install(created.id, skill.source ?? `package:${pkg!.id}`, [{ path: "SKILL.md", content: skill.instructions }, ...(skill.files ?? [])]);
         if ("error" in added) throw new Error(`Package skill "${skillName}" could not be imported: ${added.error}`);
+        if (overwrite) addedSkills.push(skillName);
       }
-      for (const [path, text] of Object.entries(agent?.seed?.memory ?? {})) {
+      for (const [path, text] of Object.entries(overwrite ? {} : agent?.seed?.memory ?? {})) {
         if (path === "MEMORY.md") deps.memory.writeIndex(created.id, text);
         else deps.memory.writeTopic(created.id, path.slice("memory/".length), text);
         notes += 1;
@@ -422,6 +455,8 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
     }
 
     for (const routine of pkg?.routines ?? []) {
+      const routineName = routine.name.trim().toLowerCase();
+      if (existingRoutines.has(routineName)) continue;
       // Routines always arrive paused.
       let timeoutMinutes = routine.timeoutMinutes;
       if (timeoutMinutes !== undefined && (timeoutMinutes < 5 || timeoutMinutes > 240)) {
@@ -444,6 +479,7 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
       };
       const created = deps.routines.create(input);
       createdRoutines.push(created);
+      if (overwrite) existingRoutines.add(routineName);
       if (org) {
         const local = {
           name: created.name,
@@ -466,7 +502,7 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
       });
     }
     let presets: PackageImportResult["presets"];
-    if (source.kind === "package" && deps.presets && (pkg?.presets?.length || org)) {
+    if (!overwrite && source.kind === "package" && deps.presets && (pkg?.presets?.length || org)) {
       const registered = deps.presets.register(source.document, { source: org ? "org" : "file", installId: installId!, ...(org ? { org } : {}) });
       createdPresets.push(...registered.added.map((preset) => preset.id));
       skipped.push(...registered.skipped);
@@ -482,6 +518,12 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
       }
     }
 
+    if (overwrite && overwriteProfile) {
+      const before = profileSnapshot(overwrite);
+      const updated = store.patchBotProfile(overwrite.id, overwriteProfile);
+      if (!updated) throw new PackageImportError("invalid_package", "That bot is no longer available to overwrite.", 409);
+      recordProfileChange(updated.id, "import", "template", before, profileSnapshot(updated));
+    }
     const referenced = new Set((pkg?.agents ?? []).flatMap((agent) => agent.skills ?? []));
     const bots = importedBots.map((bot) => store.bot(bot.id)!);
     for (const bot of bots) deps.broadcast?.({ kind: "bot", bot });
@@ -506,7 +548,9 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
   } catch (error) {
     for (const routine of createdRoutines) deps.routines.remove(routine.id);
     for (const created of createdGroups) store.deleteGroup(created.id);
-    for (const bot of importedBots) store.deleteBot(bot.id);
+    if (overwrite) {
+      for (const name of addedSkills) deps.skills.remove!(overwrite.id, name);
+    } else for (const bot of importedBots) store.deleteBot(bot.id);
     deps.presets?.remove(createdPresets);
     if (createdServers.length) {
       const next: Record<string, unknown> = { ...deps.mcp.servers() };

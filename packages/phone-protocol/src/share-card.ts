@@ -71,6 +71,24 @@ export interface TemplateDetails {
   brief?: string;
 }
 
+export interface TemplateImportTarget {
+  id: string;
+  name: string;
+  title: string;
+  revision: string;
+}
+
+export interface TemplateImportPreview {
+  details: TemplateDetails;
+  conflict?: { templateHash: string; targets: TemplateImportTarget[] };
+}
+
+export interface TemplateImportOverwrite {
+  botId: string;
+  revision: string;
+  templateHash: string;
+}
+
 /** A template in a Team Cloud's own library (GET /api/share/library), which its admins add to from Share. */
 export interface TeamTemplate {
   slug: string;

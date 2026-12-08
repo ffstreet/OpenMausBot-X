@@ -158,6 +158,61 @@ describe("templates on a throwaway server", () => {
     expect((await api("GET", `/api/share/${card.id}`)).status).toBe(404);
   }, 180_000);
 
+  it("overwrites an explicitly selected same-name bot in place and also supports creating a numbered copy", async () => {
+    const definition = {
+      id: "fixture-overwrite", release: "1.0.0", name: "Overwrite template", tagline: "Checks imports.", summary: "Checks imports.", category: "Testing",
+      author: { name: "Fixture" }, license: "MIT", outcomes: ["Import a bot."], setupMinutes: 1, requirements: { apps: [], capabilities: [] },
+      team: { name: "Overwrite template" },
+      agents: [{ key: "quill", name: "quill import", title: "From template", soul: "New outreach instructions.",
+        appearance: { color: "purple" }, skills: ["outreach", "quoting"] }],
+      skills: { version: 1, entries: ["outreach", "quoting"].map((name) => ({ name, description: `${name} steps.`, instructions: skill(name) })) },
+      routines: [{ key: "morning", name: "Morning scan", agent: "quill", prompt: "Read messages.", runOn: "maus", durationMinutes: 15,
+        schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3, 4, 5] }, enabledAfterInstall: false }],
+    };
+    const source = { files: writeShareFolder(parsePackageDocument({ format: "openmaus.package", version: 2, package: definition }), "bot") };
+    const preview = () => api("POST", "/api/share/import?preview=1", source);
+    expect((await preview()).body.conflict).toBeUndefined();
+    const original = await api("POST", "/api/teams/import", { format: "openmaus.package", version: 2, package: {
+      ...definition,
+      agents: [{ key: "quill", name: "Quill Import", title: "Old title", soul: "Old instructions.",
+        appearance: { color: "green" }, skills: ["outreach"] }],
+      routines: [],
+    } });
+    expect(original.status, JSON.stringify(original.body)).toBe(201);
+    const bot = original.body.bots[0];
+    expect((await api("PATCH", `/api/bots/${bot.id}/skills/outreach`, { enabled: true })).status).toBe(200);
+    expect((await api("PUT", `/api/bots/${bot.id}/memory`, { text: "# Memory\n- Original note.\n" })).status).toBe(200);
+    await say(bot.id, "Keep this chat line.");
+    const existing = (await preview()).body.conflict;
+    expect(existing.targets).toEqual([expect.objectContaining({ id: bot.id, name: "Quill Import" })]);
+    const overwrite = { botId: bot.id, templateHash: existing.templateHash, revision: existing.targets[0].revision };
+
+    const changed = { files: writeShareFolder(parsePackageDocument({ format: "openmaus.package", version: 2, package: {
+      ...definition, agents: [{ ...definition.agents[0], title: "Changed after preview" }],
+    } }), "bot") };
+    expect((await api("POST", "/api/share/import", { ...changed, overwrite })).status).toBe(409);
+    expect((await api("POST", "/api/share/import", { ...source, overwrite: { ...overwrite, botId: "different-bot" } })).status).toBe(409);
+    const result = await api("POST", "/api/share/import", { ...source, overwrite });
+    expect(result).toMatchObject({ status: 200, body: {
+      overwrittenBotId: bot.id, bots: [{ id: bot.id, threadId: bot.threadId, name: bot.name, title: "From template",
+        soul: "New outreach instructions.", color: "purple", modelSelection: bot.modelSelection, section: bot.section, composio: false }],
+      routines: [{ name: "Morning scan", enabled: false, botId: bot.id }],
+    } });
+    expect((await api("GET", `/api/bots/${bot.id}/skills`)).body.skills).toEqual([
+      expect.objectContaining({ name: "outreach", enabled: true }), expect.objectContaining({ name: "quoting", enabled: false }),
+    ]);
+    expect(JSON.stringify(await messages(bot.threadId))).toContain("Keep this chat line.");
+    expect(JSON.stringify((await api("GET", `/api/bots/${bot.id}/memory`)).body)).toContain("Original note.");
+    expect((await api("POST", "/api/share/import", { ...source, overwrite })).status).toBe(409);
+
+    const fresh = (await preview()).body.conflict;
+    const same = await api("POST", "/api/share/import", { ...source, overwrite: { ...overwrite, revision: fresh.targets[0].revision } });
+    expect(same).toMatchObject({ status: 200, body: { overwrittenBotId: bot.id, routines: [] } });
+    const created = await api("POST", "/api/share/import", source);
+    expect(created).toMatchObject({ status: 201, body: { bots: [{ name: "quill import 2" }] } });
+    expect(created.body.bots[0].id).not.toBe(bot.id);
+  }, 90_000);
+
   it("previews and adds a bot from a self-hosted Gitea directory on a branch with a slash", async () => {
     const document = parsePackageDocument({ format: "openmaus.package", version: 2, package: {
       id: "gitea-import", release: "1.0.0", name: "Gitea import", tagline: "Checks imports.", summary: "Checks imports.", category: "Testing",

@@ -56,11 +56,43 @@ describe("Import", () => {
       button("Open")!.click();
       await vi.waitFor(() => expect(api).toHaveBeenCalledWith("/api/share/import?preview=1", { method: "POST", body: JSON.stringify({ url: LINK }) }));
       await vi.waitFor(() => expect(document.body.textContent).toContain("Apps to connect"));
+      expect(document.querySelector("input[type=radio]")).toBeNull();
       button("Add")!.click();
       await vi.waitFor(() => expect(api).toHaveBeenCalledWith("/api/share/import", { method: "POST", body: JSON.stringify({ url: LINK }) }));
       await vi.waitFor(() => expect(onAdded).toHaveBeenCalledWith("Added · 1 app to connect"));
       expect(dispatch).toHaveBeenCalledWith({ type: "botAdded", bot: { id: "b1", name: "Quill" } });
       expect(dispatch).toHaveBeenCalledWith({ type: "select", id: "b1" });
+    } finally { view.unmount(); }
+  });
+
+  it.each(["overwrite", "create"] as const)("offers both choices for a same-name bot and can %s", async (choice) => {
+    const target = { id: "b1", name: "Quill", title: "Outreach", revision: "previous" };
+    const conflict = { targets: [target], templateHash: "template" };
+    const replacing = choice === "overwrite";
+    const bot = replacing ? { id: target.id, name: "Quill" } : { id: "b2", name: "Quill 2" };
+    api.mockImplementation(async (path) => path.endsWith("?preview=1")
+      ? { details, conflict }
+      : { name: "Quill", section: "", bots: [bot], ...(replacing ? { overwrittenBotId: target.id } : {}) });
+    const onAdded = vi.fn();
+    const view = mount(createElement(ImportDialog, { initialUrl: LINK, onClose: vi.fn(), onAdded }));
+    try {
+      const radio = (label: string) => [...document.querySelectorAll("fieldset label")]
+        .find((element) => element.textContent?.trim() === label)?.querySelector<HTMLInputElement>("input");
+      await vi.waitFor(() => expect(radio("Overwrite Quill")?.checked).toBe(true));
+      expect(radio("Create a new bot")?.checked).toBe(false);
+      expect(api).toHaveBeenCalledTimes(1);
+      if (!replacing) {
+        radio("Create a new bot")!.click();
+        await vi.waitFor(() => expect(radio("Create a new bot")?.checked).toBe(true));
+      }
+      button(replacing ? "Overwrite" : "Create a new bot")!.click();
+      await vi.waitFor(() => expect(api).toHaveBeenCalledWith("/api/share/import", {
+        method: "POST", body: JSON.stringify({
+          url: LINK, ...(replacing ? { overwrite: { botId: target.id, revision: target.revision, templateHash: conflict.templateHash } } : {}),
+        }),
+      }));
+      await vi.waitFor(() => expect(onAdded).toHaveBeenCalledWith(replacing ? "Bot updated" : "Added"));
+      expect(dispatch).toHaveBeenCalledWith({ type: replacing ? "botPatched" : "botAdded", bot });
     } finally { view.unmount(); }
   });
 

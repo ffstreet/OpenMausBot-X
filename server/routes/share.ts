@@ -1,14 +1,16 @@
 // Templates over HTTP (the department Share modal, the chat card, Import) and behind the bots' `share` tool.
+import { createHash } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 
 import { PackageFormatError } from "../../shared/package-format.ts";
-import type { TemplateCard } from "../../shared/share-card.ts";
+import type { TemplateCard, TemplateImportOverwrite, TemplateImportPreview, TemplateImportTarget } from "../../shared/share-card.ts";
 import { readShareFolder, SHARE_FOLDER_MAX_BYTES, type ShareFolder, type ShareFolderFiles } from "../../shared/share-folder.ts";
 import type { WireBot, WireGroup } from "../../shared/wire.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import { PackageImportError, importPackageDocument, importTeamManifest, type PackageImportDeps, type PackageImportResult } from "../package-import.ts";
+import { profileRevision } from "../profile-revision.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { Routine } from "../routines.ts";
 import { fetchGithubTemplate, GithubTemplateError, isGithubTemplateLink } from "../share-github.ts";
@@ -137,16 +139,53 @@ export async function readImport(source: ImportSource, readers: ImportReaders): 
   return readShareFolder(source.files);
 }
 
-/** Adds a template's bots alongside everything here: a bot template joins no department, a department arrives as a
- * new one. The answer has the shape `/api/teams/import` has, plus how many apps wait to be connected. */
-export function addTemplate(folder: ShareFolder, deps: PackageImportDeps, view: Pick<ShareRouteDeps, "publicBot" | "publicGroup" | "broadcast">) {
+function botTemplate(folder: ShareFolder) {
+  if (folder.kind !== "package" || folder.scope !== "bot") return null;
+  const pkg = folder.document.package;
+  return pkg.team && pkg.agents.length === 1 && !pkg.rooms?.length ? pkg.agents[0] : null;
+}
+
+function templateHash(folder: ShareFolder): string {
+  return createHash("sha256").update(JSON.stringify(folder)).digest("hex");
+}
+
+function overwriteTarget(bot: BotRecord): TemplateImportTarget {
+  const { id, name, title, color, mascotExpression, mascotBody, avatarUrl, avatarCrop, avatarZoom, avatarFocusX, avatarFocusY, playbooks } = bot;
+  const revision = createHash("sha256").update(JSON.stringify([
+    profileRevision(bot), color, mascotExpression, mascotBody, avatarUrl, avatarCrop, avatarZoom, avatarFocusX, avatarFocusY, playbooks,
+  ])).digest("hex");
+  return { id, name, title, revision };
+}
+
+function sameBotName(bot: BotRecord, name: string): boolean {
+  return !bot.hidden && !bot.home && bot.name.trim().toLowerCase() === name.trim().toLowerCase();
+}
+
+function parseOverwrite(body: unknown): TemplateImportOverwrite | null | undefined {
+  const overwrite = (body as { overwrite?: Partial<TemplateImportOverwrite> } | null)?.overwrite;
+  if (overwrite === undefined) return undefined;
+  const hash = /^[a-f0-9]{64}$/;
+  if (!overwrite || typeof overwrite.botId !== "string" || !/^[\w-]{1,100}$/.test(overwrite.botId) ||
+      typeof overwrite.revision !== "string" || !hash.test(overwrite.revision) ||
+      typeof overwrite.templateHash !== "string" || !hash.test(overwrite.templateHash)) return null;
+  return { botId: overwrite.botId, revision: overwrite.revision, templateHash: overwrite.templateHash };
+}
+
+export function addTemplate(
+  folder: ShareFolder,
+  deps: PackageImportDeps,
+  view: Pick<ShareRouteDeps, "publicBot" | "publicGroup" | "broadcast">,
+  overwriteBot?: BotRecord,
+) {
   let imported: PackageImportResult;
   let apps = 0;
   if (folder.kind === "package") {
-    const result = importPackageDocument(folder.document, { trust: "file", mode: "add", ...(folder.scope === "bot" ? { noDepartment: true } : {}) }, deps);
+    const result = importPackageDocument(folder.document, {
+      trust: "file", mode: "add", ...(folder.scope === "bot" ? { noDepartment: true } : {}), overwriteBot,
+    }, deps);
     if (result.alreadyAdded) throw new ShareError("This template is already added.", 409);
     imported = result;
-    apps = folder.document.package.requirements.apps.length + (folder.document.package.connections?.length ?? 0);
+    if (!overwriteBot) apps = folder.document.package.requirements.apps.length + (folder.document.package.connections?.length ?? 0);
   } else {
     let manifest;
     try {
@@ -163,6 +202,7 @@ export function addTemplate(folder: ShareFolder, deps: PackageImportDeps, view: 
   return {
     name: imported.name, section: imported.section, bots, groups, routines: imported.routines, offeredSkills: imported.offeredSkills,
     connections: imported.connections, skipped: imported.skipped, brief: imported.brief, appsToConnect: apps,
+    ...(overwriteBot ? { overwrittenBotId: overwriteBot.id } : {}),
   };
 }
 
@@ -248,12 +288,30 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
       }
     }
     if (method === "POST" && path === "/api/share/import") {
-      const source = importSource(await readBody(req, SHARE_FOLDER_MAX_BYTES * 2));
+      const body = await readBody(req, SHARE_FOLDER_MAX_BYTES * 2);
+      const source = importSource(body);
       if (typeof source === "string") return json(res, 400, { error: source });
+      const overwrite = parseOverwrite(body);
+      if (overwrite === null) return json(res, 400, { error: "Choose an existing bot from the import preview." });
+      if (overwrite && !ownerOrAdmin(auth)) return json(res, 403, { error: "Only the workspace owner or an admin can overwrite a bot." });
       try {
         const folder = await readImport(source, readers(auth, req.socket?.localPort));
-        if (url.searchParams.get("preview") === "1") return json(res, 200, { details: host.preview(folder) });
-        return json(res, 201, addTemplate(folder, await deps.importDeps(auth), deps));
+        const agent = botTemplate(folder);
+        if (url.searchParams.get("preview") === "1") {
+          const result: TemplateImportPreview = { details: host.preview(folder) };
+          if (agent && ownerOrAdmin(auth)) {
+            const targets = deps.bots(auth).filter((bot) => sameBotName(bot, agent.name)).map(overwriteTarget);
+            if (targets.length) result.conflict = { templateHash: templateHash(folder), targets };
+          }
+          return json(res, 200, result);
+        }
+        const importer = await deps.importDeps(auth);
+        if (!overwrite) return json(res, 201, addTemplate(folder, importer, deps));
+        const target = agent && deps.bots(auth).find((bot) => bot.id === overwrite.botId && sameBotName(bot, agent.name));
+        if (!target || overwriteTarget(target).revision !== overwrite.revision || templateHash(folder) !== overwrite.templateHash) {
+          return json(res, 409, { error: "The template or bot has changed. Go back and open the template again." });
+        }
+        return json(res, 200, addTemplate(folder, importer, deps, target));
       } catch (error) {
         return answer(res, json, error);
       }
