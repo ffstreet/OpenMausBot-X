@@ -1,8 +1,10 @@
 import { z } from "zod";
 import type { JsonValue } from "../../shared/json";
+import { computerInventoryRequest } from "./computer-requests";
 import { t } from "./i18n";
 import type { LocaleKey } from "@/locales";
 import type { EffectivePlace } from "./place";
+import { serverFetch } from "./relay-server";
 
 export interface LocalVmWorkspaceBot {
   id: string;
@@ -220,3 +222,19 @@ export const localVmDestinationLabelKeys: Record<EffectivePlace, LocaleKey> = {
   browser: "vm.dest.browser",
   off: "vm.dest.off",
 };
+/** Fetches the viewer address and hands it straight to the desktop viewer window, or to a new tab on the web. Opening is
+ * the only moment it exists here: no copy is kept. */
+export async function openLocalVmViewer(title: string): Promise<void> {
+  const response = await serverFetch(...computerInventoryRequest("status"));
+  const url = response.ok ? readyLocalVmViewerUrl(await response.json().catch(() => null)) : null;
+  if (!url) return;
+  const viewer = window.ogb?.desktopViewer;
+  if (viewer) await viewer.open(url, title, "local-vm");
+  else window.open(url, "_blank", "noopener,noreferrer");
+}
+
+/** A status answer without its viewer address, which carries the VM's VNC password in its fragment: safe for state. */
+export function withoutViewerUrl<T>(raw: unknown): T {
+  const { viewer_url: _viewerUrl, ...rest } = (raw ?? {}) as { viewer_url?: unknown };
+  return rest as T;
+}

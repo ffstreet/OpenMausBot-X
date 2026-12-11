@@ -35,7 +35,7 @@ it.skipIf(process.platform === "win32")("routes a bot's remote place to authenti
     const { port } = vnc.address() as { port: number };
     fixture = await launchVerificationServer({
       FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate,
-    }, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, { port, credentialsFile });
+    }, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, undefined, { port, credentialsFile });
     const { url, dataDir } = fixture.info;
     async function api<T = unknown>(method: string, path: string, body?: unknown, token?: string) {
       const response = await fetch(url + path, {

@@ -67,7 +67,7 @@ export interface RegistryStore {
   /** An owner and all its threads leave the registry; `write` saves the list without it, synced, before it returns. */
   deleteOwner(owner: RegistryOwner, write: () => void): void;
   /** Recover or commit one change spanning both ownership registries. */
-  recoverMove(): void;
+  recoverMove?(): void;
   move(bots: readonly BotRecord[], groups: readonly GroupRecord[]): void;
   /** Saves asked for with "pass" while `run` runs are written once when it returns: one transaction in a row layout. */
   batch<T>(run: () => T): T;

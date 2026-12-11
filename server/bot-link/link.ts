@@ -64,6 +64,8 @@ export interface BotLinkDeps {
   kind?: PlaceKind;
   /** As much as one place's crossing files may wait at (link-files.ts SPOOL_MAX_BYTES). */
   spoolMaxBytes?: number;
+  /** The first wait before a file that could not cross is tried again (link-files.ts FILE_RETRY_MS; tests). */
+  fileRetryMs?: number;
   coordinator(): Coordinator;
   bots(): readonly LocalBot[];
   bot(id: string): LocalBot | null | undefined;
@@ -158,7 +160,7 @@ export function createBotLink(deps: BotLinkDeps) {
   let state: LinkState | null = table.load();
   /** How files cross to each place this one asks, by its key; "" is the first link's. */
   const transfers = new Map<string, FileTransfer>();
-  const spool = createLinkFiles({ dataDir: deps.dataDir, now, on: () => state !== null, dialer: (peer) => roleOf(peer) === "dialer", files: () => deps.files, ...(deps.spoolMaxBytes ? { maxBytes: deps.spoolMaxBytes } : {}),
+  const spool = createLinkFiles({ dataDir: deps.dataDir, now, on: () => state !== null, dialer: (peer) => roleOf(peer) === "dialer", files: () => deps.files, ...(deps.spoolMaxBytes ? { maxBytes: deps.spoolMaxBytes } : {}), ...(deps.fileRetryMs ? { retryMs: deps.fileRetryMs } : {}),
     // Security: a link of its own never falls back to the first link's transfer, which would send its files to another place.
     transfer: (peer) => transfers.get(peer) ?? (state?.peers[peer] && !state.peers[peer]!.link ? transfers.get("") ?? null : null) });
   const { retryLater, settled, carry, fetched, sweep, unspool } = spool;
@@ -839,8 +841,9 @@ export function createBotLink(deps: BotLinkDeps) {
      * was made for is told again, in full; so is one that reads a place strictly after all, which dropped that hello. */
     setLevel(peer: string, level: number): void {
       if (!state?.peers[peer]) return;
-      const one = linkOf(peer);
+      const one = linkOf(peer), known = state.peers[peer]!;
       one.level = level;
+      if (known.level !== level) { known.level = level; save(); }
       if (one.told !== undefined && (level > one.told || (one.told >= 3 && level < 3))) hello(peer);
     },
     /** How this place moves a file's bytes to a place it asks, while it has a way: the first link's, or `peer`'s own. */
