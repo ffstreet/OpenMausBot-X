@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 
+import { isGoogleServiceName } from "../shared/google-mcp.ts";
 import { mcpServerNameError, mcpServerRoom, parseStoredMcpServer } from "./mcp-registry.ts";
 import {
   AGENT_PARTS, agentReleaseValues, connectionLocalValue, connectionReleaseValue, pair, pairs, playbookValues,
@@ -152,7 +153,7 @@ function freeServerName(key: string, taken: Readonly<Record<string, unknown>>): 
   for (let n = 1; n < 100; n += 1) {
     const name = n === 1 ? key : `${key}-${n}`;
     if (name.length > 32) return null;
-    if (mcpServerNameError(name) || Object.hasOwn(taken, name)) continue;
+    if (mcpServerNameError(name) || isGoogleServiceName(name) || Object.hasOwn(taken, name)) continue;
     return name;
   }
   return null;

@@ -113,10 +113,13 @@ export function createUpdateCheckRoutes(deps: UpdateCheckRouteDeps): RouteHandle
   };
 }
 
+/** A check for the setup doctor: an answer from the last few minutes or a new lookup, never a day-old one that could
+ * call this version the newest. */
 export function serverUpdateChecker(where: { desktopManaged: boolean; managed: boolean }): (options?: { fresh?: boolean; includeDesktop?: boolean }) => Promise<UpdateCheck> {
   const check = createUpdateChecker({
     current: serverVersion(),
     install: installKind({ ...where, serverRoot: SERVER_ROOT }),
+    serverRoot: SERVER_ROOT,
     channel: updateChannel(),
     sources: updateSources(),
     forkRepo: forkUpdateRepo(),
@@ -145,6 +148,7 @@ export function updateRouteDeps(where: {
   const check = createUpdateChecker({
     current: serverVersion(),
     install,
+    serverRoot: SERVER_ROOT,
     channel,
     sources,
     forkRepo,
@@ -153,7 +157,7 @@ export function updateRouteDeps(where: {
   const dir = process.env[SERVER_UPDATE_DIR_ENV]?.trim() || (install === "docker" ? SERVER_UPDATE_DIR : undefined);
   const followsOfficialStable = channel === "stable" && sources.length === 1 && sources[0] === "official";
   const nativeRepo = sources.length === 1 && sources[0] === "fork" && !forkPrerelease ? forkRepo : undefined;
-  const server = createServerUpdater({ dir, dataDir: where.dataDir, install, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable: followsOfficialStable, nativeRepo });
+  const server = createServerUpdater({ dir, dataDir: where.dataDir, install, serverRoot: SERVER_ROOT, version: serverVersion(), check, activeTurns: where.activeTurns, followsStable: followsOfficialStable, nativeRepo });
   const engines = where.engines ? { ...where.engines, activeTurns: where.activeTurns, desktopManaged: where.desktopManaged } : undefined;
   const clis = where.managed ? undefined : where.clis;
   return { check, server, actor: where.actor, ...(engines ? { engines } : {}), ...(clis ? { clis } : {}), ...(where.hold ? { hold: where.hold } : {}) };

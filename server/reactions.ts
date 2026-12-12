@@ -56,9 +56,9 @@ export function cardReply(card: OptionCardData, answer: "yes" | "no"): CardReply
 /** One line with no brackets or parentheses: a person's name cannot close the note or start a line of its own. */
 const reactorName = (reaction: Entry, userName: PersonName) =>
   peerName((reaction.by === "user" ? personOf(userName, {}) : reaction.name ?? "Someone").replace(/[()]/g, " "));
-/** A 👎 says "not that" quietly; only on an open card is it an answer. */
-const feelings = (message: Message) => (message.reactions ?? [])
-  .filter((reaction) => !reactionAnswer(reaction.emoji) || (!message.card && reaction.emoji === "👎"));
+/** A 👎 says "not that" quietly; only on an open card is it an answer. A bot's own reaction answers nothing. */
+const feelings = (message: Message, botIds: readonly string[] = []) => (message.reactions ?? [])
+  .filter((reaction) => botIds.includes(reaction.by) || !reactionAnswer(reaction.emoji) || (!message.card && reaction.emoji === "👎"));
 
 const reactionNote = (message: Message, reaction: Entry, userName: PersonName) =>
   `(${reactorName(reaction, userName)} reacted ${reaction.emoji} to your message “${replyExcerpt(message.text!, 160)}”.)`;
@@ -82,6 +82,7 @@ const ROOM_NOTES_KEPT = 20;
 export function createRoomReactionNotes(deps: { store: Pick<Store, "groupByThread" | "messagesFor"> }) {
   const waiting = new Map<string, Map<string, { threadId: string; messageId: string; by: string; at: number }>>();
   const memberKey = (groupId: string, botId: string) => `${groupId}\n${botId}`;
+  const felt = (threadId: string, message: Message) => feelings(message, deps.store.groupByThread(threadId)?.memberIds ?? []);
 
   function noted(threadId: string, message: Message, by: string): void {
     const group = deps.store.groupByThread(threadId);
@@ -89,7 +90,7 @@ export function createRoomReactionNotes(deps: { store: Pick<Store, "groupByThrea
     const key = memberKey(group.id, message.from.botId);
     const entries = waiting.get(key) ?? new Map();
     const id = `${threadId}\n${message.id}\n${by}`;
-    const reaction = feelings(message).find((candidate) => candidate.by === by);
+    const reaction = felt(threadId, message).find((candidate) => candidate.by === by);
     entries.delete(id);
     if (reaction) entries.set(id, { threadId, messageId: message.id, by, at: reaction.at ?? 0 });
     for (const old of [...entries.keys()].slice(0, Math.max(0, entries.size - ROOM_NOTES_KEPT))) entries.delete(old);
@@ -107,7 +108,7 @@ export function createRoomReactionNotes(deps: { store: Pick<Store, "groupByThrea
       if (group?.id !== groupId) return [];
       const move = group.tasks?.find((task) => task.threadId === threadId)?.conversationMove;
       const message = roomModelMessages(deps.store.messagesFor(threadId), move, botId).find((candidate) => candidate.id === messageId);
-      const reaction = message && feelings(message).find((candidate) => candidate.by === by && (candidate.at ?? 0) === at);
+      const reaction = message && feelings(message, group.memberIds).find((candidate) => candidate.by === by && (candidate.at ?? 0) === at);
       return message?.text && message.from?.botId === botId && reaction ? [reactionNote(message, reaction, userName)] : [];
     });
     return notes.length ? `${notes.join("\n")}\n\n` : "";
@@ -116,8 +117,8 @@ export function createRoomReactionNotes(deps: { store: Pick<Store, "groupByThrea
   return { noted, take };
 }
 
-export function roomReactionNote(message: Message, userName: PersonName): string {
-  const felt = message.role === "bot" ? feelings(message) : [];
+export function roomReactionNote(message: Message, userName: PersonName, botIds: readonly string[]): string {
+  const felt = message.role === "bot" ? feelings(message, botIds) : [];
   return felt.length ? `\n(${felt.map((reaction) => `${reactorName(reaction, userName)} reacted ${reaction.emoji}`).join(", ")})` : "";
 }
 
@@ -162,21 +163,35 @@ export function createReactions(deps: ReactionDeps) {
   }
 
   /** `on` sets (true) or clears (false) the person's `emoji`; absent, a second tap of the same emoji clears it. */
-  async function react(input: {
-    auth: RequestAuth; threadId: string; messageId: string; emoji: Reaction; reactor: Reactor; on?: boolean;
-  }): Promise<{ message: Message; delivery: ReactionDelivery }> {
-    const { auth, threadId, messageId, emoji, reactor, on } = input;
+  function write(threadId: string, messageId: string, emoji: Reaction, reactor: Reactor, on?: boolean) {
     const target = store.messagesFor(threadId).find((message) => message.id === messageId);
     if (!target) throw Object.assign(new Error("no such message"), { status: 404 });
     const previous = target.reactions?.find((reaction) => reaction.by === reactor.by);
     const kept = previous?.emoji === emoji ? null : previous?.emoji ?? null;
     const next = on === true || (on === undefined && previous?.emoji !== emoji) ? emoji : kept;
-    if (next === (previous?.emoji ?? null)) return { message: target, delivery: "none" };
+    if (next === (previous?.emoji ?? null)) return { target, previous, entry: null, message: target, changed: false };
 
-    const owner = recipient(target, threadId);
     const entry: Entry | null = next ? { emoji: next, by: reactor.by, ...(reactor.name ? { name: reactor.name } : {}), at: stamp() } : null;
     const message = store.setReaction(threadId, messageId, reactor.by, entry) ?? target;
     deps.noted?.(threadId, message, reactor.by);
+    return { target, previous, entry, message, changed: true };
+  }
+
+  /** A bot's quiet reaction: it never answers a card or starts a turn. */
+  function note(input: { threadId: string; messageId: string; emoji: Reaction; reactor: Reactor; on: boolean }): { message: Message; changed: boolean } {
+    const target = store.messagesFor(input.threadId).find((message) => message.id === input.messageId);
+    if (target?.card || target?.signIn || target?.connector) throw Object.assign(new Error("a bot reaction cannot answer a card"), { status: 409 });
+    const { message, changed } = write(input.threadId, input.messageId, input.emoji, input.reactor, input.on);
+    return { message, changed };
+  }
+
+  async function react(input: {
+    auth: RequestAuth; threadId: string; messageId: string; emoji: Reaction; reactor: Reactor; on?: boolean;
+  }): Promise<{ message: Message; delivery: ReactionDelivery }> {
+    const { auth, threadId, messageId, reactor } = input;
+    const { target, previous, entry, message, changed } = write(threadId, messageId, input.emoji, reactor, input.on);
+    if (!changed) return { message: target, delivery: "none" };
+    const owner = recipient(target, threadId);
     if (!owner) return { message, delivery: "none" };
     const sent = answersSent(threadId, messageId, reactor.by);
     const withdrawPrevious = () => {
@@ -206,5 +221,5 @@ export function createReactions(deps: ReactionDeps) {
     }
   }
 
-  return { react };
+  return { react, note };
 }

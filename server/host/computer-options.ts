@@ -3,8 +3,9 @@ import { boatTurnLifecycleAction, type boatStatus } from "../boat.ts";
 import { cloudHomeOffersPlace } from "../cloud-home.ts";
 import { autoLocalVmAttachable, containerComputerStatus, type ContainerComputerStatus, type LocalVmTarget } from "../container-computer.ts";
 import { LOCAL_VM_UPDATING_PROBLEM, VPS_OUTDATED_HINT, vpsDesktopOutdated, withoutHostWhileUpdating } from "../desktop-updates.ts";
+import { thisComputerSelectRefusal } from "../desktop-computer.ts";
 import type { BotRecord } from "../store.ts";
-import { cloudPlaceRefusal, computerToolsRefusal, surfaceLabel, whereWorksControl } from "../surface.ts";
+import { cloudPlaceRefusal, computerToolsRefusal, surfaceLabel } from "../surface.ts";
 import type { VpsComputerStatus } from "../vps-computer.ts";
 
 export function createComputerOptions(deps: {
@@ -35,7 +36,7 @@ export function createComputerOptions(deps: {
       let canCreate = false;
       let reason = deps.cloudHome && surface === "cloud"
         ? "The cloud desktop is not set up or running. Open the Screen panel to set it up."
-        : surface === "local" ? `This computer is not available to ${bot.name} yet. Ask the person to ${whereWorksControl(bot.name)}.` : "This computer is not configured or running. Open the Screen panel to set it up.";
+        : surface === "local" ? thisComputerSelectRefusal(bot.name) : "This computer is not configured or running. Open the Screen panel to set it up.";
       try {
         if (off) reason = "Computer access is Off in this bot's settings.";
         else if (toolsLeaveOut && surface !== "browser") reason = toolsLeaveOut;

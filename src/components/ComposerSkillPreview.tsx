@@ -17,7 +17,7 @@ export function useComposerSkillLinks({ text, bot, group, members, threadId, men
   const names = useMemo(() => skillMentions(text), [text]);
   const active = names.length > 0 || menuOpen;
   const botId = !group && !isPlaceId(bot?.id) ? bot?.id : undefined;
-  const botSkills = useSlashSkills(botId, threadId, active);
+  const botSkills = useSlashSkills(botId ? [botId] : [], threadId, active);
   const roomSkills = useRoomSlashSkills(group?.id, threadId, active);
   const skills = group ? roomSkills : botSkills;
   const links = new Map<string, string>();

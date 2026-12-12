@@ -34,6 +34,7 @@ import {
   updateSharedLearnedSkill,
   type ShareBot,
 } from "../skill-share.ts";
+import { modelInvocableSkills } from "../skill-model-invocation.ts";
 import { enabledSkillFiles, listSkills, readSkillFile, resolveBotSkills, type SkillListing } from "../skills.ts";
 import { skillsSystemPrompt } from "../skills-index.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
@@ -184,6 +185,8 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   const liveAssigned = (bot: BotRecord) => store.bot(bot.id)?.assignedSkills ?? bot.assignedSkills ?? [];
   const conversationSkills = (bot: BotRecord, threadId: string): string[] | undefined =>
     skillsLibraryEnabled(cfg) ? conversationAssignedSkills(bot.id, liveAssigned(bot), conversationStartedAt(threadId)) : undefined;
+  // Antigravity reads only the skill files staged here, and a typed `/name` quotes its file even when
+  // disable-model-invocation hides it from the model, so gated skills stay in this list.
   const turnSkillFiles = (bot: BotRecord, threadId: string, instance?: TurnInstance): string[] => {
     const assigned = skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined;
     const resolved = resolveBotSkills(liveBot(bot), assigned);
@@ -520,7 +523,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       const roomNames = roomDir ? new Set(project.map((skill) => skill.name)) : undefined;
       const resolvedNames = new Set([...resolveBotSkills(liveBot(bot), assigned).map((skill) => skill.name), ...(roomNames ?? [])]);
       const ws = workspaceSkillsForBot(wsBot(bot), resolvedNames);
-      const available = importsFor(bot, assigned, instance, roomNames).filter((skill) => !ws.some((one) => one.name === skill.name));
+      const available = modelInvocableSkills(importsFor(bot, assigned, instance, roomNames)).filter((skill) => !ws.some((one) => one.name === skill.name));
       const listed = listedImports(bot, available);
       return skillsSystemPrompt(liveBot(bot), assigned, threadId === undefined ? undefined : conversationStartedAt(threadId), roomNames) +
         workspaceSkillsPrompt(ws) +
@@ -533,7 +536,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     turnImports(bot: BotRecord, threadId: string, instance?: TurnInstance): ImportedSkillView[] {
       const assigned = conversationSkills(bot, threadId);
       const ws = workspaceSkillsForBot(wsBot(bot), new Set(resolveBotSkills(liveBot(bot), assigned).map((skill) => skill.name)));
-      const imported = listedImports(bot, importsFor(bot, assigned, instance)).filter((skill) => !ws.some((one) => one.name === skill.name));
+      const imported = listedImports(bot, modelInvocableSkills(importsFor(bot, assigned, instance))).filter((skill) => !ws.some((one) => one.name === skill.name));
       return [...ws, ...imported];
     },
 
@@ -638,8 +641,9 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     },
 
     harnessListing(botId: string, skills: SkillListing[]): Array<SkillListing & { revision?: string }> {
-      if (mode() === "off") return skills;
-      return skills.map((skill) => !skill.editable && editable(botId, skill.name)
+      const listed = modelInvocableSkills(skills);
+      if (mode() === "off") return listed;
+      return listed.map((skill) => !skill.editable && editable(botId, skill.name)
         ? { ...skill, editable: true, revision: skill.sha256.slice(0, SHARED_REVISION_CHARS) }
         : skill);
     },

@@ -163,7 +163,7 @@ describe("the Advanced composer in a bot chat", () => {
     expect(tools.querySelector("[data-composer-plus]")).not.toBeNull();
     expect(plus()?.getAttribute("aria-label")).toBe("Add");
     expect(classes("[data-composer-plus]")).toEqual(expect.arrayContaining(["size-8", "text-ink-secondary"]));
-    for (const gone of ["Attach a file", "Teach a task", "Work until done"]) expect(container.querySelector(`button[aria-label="${gone}"]`)).toBeNull();
+    for (const gone of ["Attach a file", "Work until done"]) expect(container.querySelector(`button[aria-label="${gone}"]`)).toBeNull();
     expect(container.querySelector('[aria-label$="for Claude"]')).toBeNull();
     expect(container.querySelector('[data-testid="place-chip"]')).toBeNull();
     expect(container.querySelector("[data-goal-chip]")).toBeNull();
@@ -175,10 +175,10 @@ describe("the Advanced composer in a bot chat", () => {
     expect(fixture.call?.fill).toBeUndefined();
   });
 
-  it("holds attach, Work until done, Teach a task, where it works, the approval level and the call mode in the +", () => {
+  it("holds attach, Work until done, where it works, the approval level and the call mode in the +", () => {
     render({ bot });
     openPlus();
-    expect(keys()).toEqual(["attach", "goal", "teach", "place", "move-conversation", "approval", "call:turns", "call:live"]);
+    expect(keys()).toEqual(["attach", "goal", "place", "move-conversation", "approval", "call:turns", "call:live"]);
     expect(item("approval")!.textContent).toContain("Before Atlas acts");
     expect(item("place")!.textContent).toContain("Works on");
   });
@@ -203,24 +203,6 @@ describe("the Advanced composer in a bot chat", () => {
     const called = (fragment: string) => uploads.mock.calls.some(([url]) => String(url).includes(fragment));
     await vi.waitFor(() => expect(called("/api/attachments?uploadId=")).toBe(true));
     expect(called("/api/files?")).toBe(false);
-  });
-
-  it("starts a /learn draft from Teach a task, ahead of anything typed", () => {
-    restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text: "how I file expenses", attachments: [] });
-    render({ bot });
-    openPlus();
-    click(item("teach"));
-    expect(container.querySelector("textarea")!.value).toBe("/learn how I file expenses");
-  });
-
-  it.each([
-    ["skill authoring is off", () => { fixture.config = { features: { skillAuthoring: false } }; }],
-    ["the engine can't run agents", () => { fixture.agentsMcp = false; }],
-  ])("leaves Teach a task out when %s", (_, setup) => {
-    setup();
-    render({ bot });
-    openPlus();
-    expect(keys()).not.toContain("teach");
   });
 
   it("shows Work until done as a chip only while it is on", () => {
@@ -318,7 +300,7 @@ describe("the Advanced composer in a room", () => {
     expect(container.querySelector("[data-test-model]")).toBeNull();
     expect(fixture.groupCall).toBeNull();
     openPlus();
-    expect(keys()).toEqual(["attach", "goal", "teach", "move-conversation"]);
+    expect(keys()).toEqual(["attach", "goal", "move-conversation"]);
     expect(item("goal")!.textContent).toBe("Finish together");
     restoreComposerDraft(`group:${room.id}:${room.threadId}`, { text: "hello room", attachments: [] });
     render({ group: room, members: [bot, peer] });

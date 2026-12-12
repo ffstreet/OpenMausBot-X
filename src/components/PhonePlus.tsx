@@ -4,7 +4,7 @@ import type { ComponentProps } from "react";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
 import { usePlaceMenuItem } from "./PlaceChip";
 
-type PhonePlusProps = Pick<ComponentProps<typeof ComposerPlusMenu>, "onAttach" | "goal" | "teach" | "approval" | "callBotId" | "quiet" | "extraItems">;
+type PhonePlusProps = Pick<ComponentProps<typeof ComposerPlusMenu>, "onAttach" | "goal" | "approval" | "callBotId" | "quiet" | "extraItems">;
 
 function PhonePlusWithPlace({ place, quiet, extraItems, ...rest }: PhonePlusProps & { place: Parameters<typeof usePlaceMenuItem>[0] }) {
   const item = usePlaceMenuItem(place);

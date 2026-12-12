@@ -40,7 +40,7 @@ function thread(): Message[] {
 }
 
 const transcript = (messages: Message[]) => createRoomTranscript({
-  store: { messagesFor: () => messages, activePath: () => messages },
+  store: { messagesFor: () => messages, activePath: () => messages, groupByThread: () => undefined },
   teammateReportContext: (requestId, readerBotId) => `[report ${requestId} for ${readerBotId}]`,
 });
 
