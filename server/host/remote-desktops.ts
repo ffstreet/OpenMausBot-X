@@ -189,10 +189,29 @@ export function createRemoteDesktops(deps: {
     }
   }
 
+  async function available(id?: string, budget?: AbortSignal): Promise<boolean> {
+    const chosen = target(id);
+    if (!chosen) return false;
+    try {
+      const signal = budget ?? AbortSignal.timeout(8_000);
+      if (chosen.desktop instanceof RemoteCuaDesktop) await chosen.desktop.prepare(signal);
+      else await chosen.desktop.act(signal, () => {}, () => {});
+      return has(chosen.id);
+    } catch {
+      return false;
+    } finally {
+      chosen.desktop.stop();
+    }
+  }
+
+  function activeId(threadId: string): string | undefined {
+    return turns.get(threadId)?.id;
+  }
+
   function mountedId(owner: Owner): string | undefined {
     const turn = turns.get(owner.threadId);
     return turn?.generation === owner.generation ? turn.id : undefined;
   }
 
-  return { configured, listed, has, mountedId, release, mount, rpc, preview };
+  return { configured, listed, has, available, selectedId, activeId, mountedId, release, mount, rpc, preview };
 }

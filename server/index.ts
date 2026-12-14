@@ -92,7 +92,7 @@ import { createReplyVoiceNotes } from "./host/reply-voice-notes.ts";
 import { runtimeRequestCardFields } from "./request-card.ts";
 import type { DirectApp, DirectSendInput, DirectSendReceipt } from "./direct-send.ts";
 import { finishedWithoutSummaryLine, ROOM_SUMMARY_REASK, roomTurnNarrationIds, roomTurnReply } from "./room-reply.ts";
-import { chosenPlace, pickComputer } from "./computer-selection.ts";
+import { computerTarget, type ComputerTarget } from "./computer-selection.ts";
 import * as boat from "./boat.ts"; import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
 import { cloudComputerRpc } from "./cloud-computer-tools.ts"; import { createBoatRecovery } from "./boat-recovery.ts"; import { CLOUD_COMPUTER_PERSON_LINES, CLOUD_COMPUTER_REPLACING, CLOUD_COMPUTER_RESTARTING, CLOUD_COMPUTER_RESTORING, CLOUD_COMPUTER_WAKING, RUN_COMPUTER_LINES } from "../shared/cloud-computer-recovery.ts"; import { boatReadiness } from "./boat-ready.ts"; import { createRunComputerGate } from "./host/cloud-computer-run-gate.ts"; import { cloudComputerDisk } from "./cloud-computer-disk.ts"; import { runComputerMemory } from "./host/cloud-computer-run-memory.ts";
 import { chartRenderer, compileChart, dataEngine, validateVegaLite } from "./data/deps.ts";
@@ -269,7 +269,7 @@ import {
   SendSequencer,
 } from "./send-idempotency.ts";
 import { EventBus } from "./harness/bus.ts"; import { publicReplyEvent } from "./harness/public-reply.ts";
-import { ENGINE_LIST_REUSE_MS, engineMemory, enginesByUse, probeGate, ProviderRegistry } from "./harness/registry.ts"; import { afterFirstEngineRead, holdUntilFirstEngineRead } from "./first-engine-read.ts"; import { HANDOFF_BROWSER_NOTE, HANDOFF_BROWSER_ONLY, handoffSurface, StoppedHandoffs, stoppedHandoffResult } from "./host/handoff-browser.ts";
+import { ENGINE_LIST_REUSE_MS, engineMemory, enginesByUse, probeGate, ProviderRegistry } from "./harness/registry.ts"; import { afterFirstEngineRead, holdUntilFirstEngineRead } from "./first-engine-read.ts"; import { HANDOFF_BROWSER_NOTE, StoppedHandoffs, stoppedHandoffResult } from "./host/handoff-browser.ts";
 import { ManagedDesktopProviders } from "./managed-desktop.ts";
 import { mainThread, mainThreadToKeep, wasOldestThread, withMainThreadTitle } from "./main-thread.ts"; import { createThreadSaveLines, createThreadScope, reachThreads, scopedMemoryUpdate, threadNotesPrompt } from "./thread-notes.ts";
 import { computerKindForResource, ManagedDesktopPolicy, type ComputerKind } from "./managed-policy.ts"; import { nudgeCloudTeamPolicy, remoteAccessPaths, startCloudTeamPolicy, stopCloudTeamPolicy } from "./cloud-team-policy.ts"; import { startCloudTeamRoster, stopCloudTeamRoster } from "./cloud-team-roster.ts"; import { createTeamWelcomeStore } from "./team-welcome.ts"; import { teamOnboarding, teamSignInFor } from "./host/team-join-host.ts";
@@ -424,7 +424,7 @@ import { chosenRemoteDesktop, createRemoteDesktops } from "./host/remote-desktop
 import { createComputerPreviewRouting } from "./host/computer-preview-routing.ts";
 import { createRemoteDesktopProfiles } from "./remote-desktop-profiles.ts";
 import { createRemoteDesktopRoutes } from "./routes/remote-desktops.ts";
-import { createComputerOptions } from "./host/computer-options.ts";
+import { computerSelectionResponse, createComputerOptions, createConversationComputerRouting } from "./host/computer-options.ts";
 import { desktopComputer, thisComputerNotReadyError } from "./desktop-computer.ts";
 import { askToUseYourComputer, cancelYourComputerAsks, claimWithYourComputerConsent, dismissStaleYourComputerCards, yourComputerCallFrom, yourComputerWaiting, type YourComputerBus } from "./your-computer-consent.ts";
 import { createComputerAsksHost } from "./host/computer-asks-host.ts";
@@ -5718,7 +5718,7 @@ function mountTeamBoat(computer: TeamComputerRecord, botId: string, owner: TurnO
   return cloudComputerTools(botId, owner, null);
 }
 
-const remoteDesktopIdFor = (bot: BotRecord, thread = bot.threadId) => chosenRemoteDesktop(bot, store.taskByThread(bot.id, thread));
+const remoteDesktopIdFor = (bot: BotRecord, thread = bot.threadId) => remoteDesktops.activeId(thread) ?? chosenRemoteDesktop(bot, store.taskByThread(bot.id, thread));
 function cloudEngine(instance: ReturnType<typeof registry.get>, model?: string): CloudEngine & { name: string } {
   return {
     computerMcp: instance?.adapter.capabilities.computerMcp,
@@ -5949,22 +5949,25 @@ const selectableComputers = createComputerOptions({
   vpsStatus: (bot) => vps.vpsComputerStatus(vpsConfigForBot(cfg, bot), bot.id),
   boatConfigured: () => boat.boatConfigured(cfg), boatStatus: (botId) => boat.boatStatus(cfg, botId),
   cloudProblem: (bot) => vpsNotChosenReason(bot.name, vpsSshAliasForBot(cfg, bot)) ?? boatNotConfigured(bot, "works-on").message,
-  vmTarget: (botId) => localVmTargetForStatus(botId), vmSeen: noteLocalVmSeen, vmUpdating: (target, status) => localVmUpdates.observe(target, status),
+  vmTarget: localVmTargetForStatus, vmSeen: noteLocalVmSeen, vmUpdating: (target, status) => localVmUpdates.observe(target, status),
   browserSelectable, managedRefusal: (kind) => managedPolicy.computerRefusal(kind),
 });
 
+const computerRouting = createConversationComputerRouting({ options: selectableComputers, remote: remoteDesktops, remoteEnabled: remoteDesktopsEnabled,
+  hostConnected: () => Boolean(desktopComputer.connection()), browserReady, cloudChanging: (backend) => computerProviderConfigTransitions.has(backend), registeredVps: () => remoteDesktopsEnabled() && !computerPlaceRefusal("vps") ? cfg.vpsServers ?? [] : [] });
 function browserSelectable(bot: BotRecord): boolean {
   return registry.get(bot.modelSelection.instanceId)?.adapter.capabilities.browserMcp === true && builtInBrowserEnabled(cfg)
     && bot.browser !== false && bot.computer !== "off" && browserReady(bot.browserProfile);
 }
 
 /** Continues this request on `surface` once its turn ends; false when this turn cannot switch, or already switches elsewhere. */
-function selectTurnPlace(turn: { botId: string; threadId: string; generation: string }, surface: Surface, fresh = false): boolean {
+function selectTurnPlace(turn: { botId: string; threadId: string; generation: string }, target: ComputerTarget, fresh = false, requestOnly = false): boolean {
+  const { surface, remoteDesktopId, vpsAlias } = target;
   const source = computerSelectionTurns.get(turn.threadId);
   const bot = store.projectBotForTask(turn.botId, turn.threadId);
   if (!source || source.generation !== turn.generation || !bot || bot.computer === "off" || (source.handoff && surface !== "browser")) return false;
-  if (source.selected) return source.selected === surface;
-  source.selected = surface; source.fresh = fresh;
+  if (source.selected) return source.selected === surface && source.selectedRemoteId === remoteDesktopId && source.selectedVpsAlias === vpsAlias;
+  source.selected = surface; source.selectedRemoteId = remoteDesktopId; source.selectedVpsAlias = vpsAlias; source.requestOnly = requestOnly; source.fresh = fresh;
   source.previousSurface = store.taskByThread(bot.id, bot.threadId)?.surface;
   return true;
 }
@@ -5985,9 +5988,10 @@ function continueComputerSelection(threadId: string, generation: string | undefi
     if (store.taskByThread(bot.id, threadId)?.surface !== selection.previousSurface) return giveUp();
     if (hasQueuedSteeredMessages(bot.id, threadId)) { giveUp(); drainQueuedSends(); return; }
     if (selection.source && store.activePath(threadId).findLast(message => message.role === "user" && message.kind === "text")?.id !== selection.source.id) return;
-    store.patchTask(bot.id, threadId, { surface, surfaceSource: "auto" });
-    const text = `The computer selection is now ${surfaceLabel(surface)}.${placeMoves.forBot(bot.id, threadId, selection.mounted, surface, selection.fresh)} Continue the ${selection.handoff ? "handed-off" : "user's original"} request using the tools mounted for this turn; verify the result before claiming success.\n\n${selection.text}`;
-    if (selection.handoff) directCoordinationSettlers.delete(generation!); /* the continuing turn owns the hand-off's result */ void startTurn(bot.id, text, selection.handoff ? { ...selection.handoff.opts, threadId, computerSelectionContinuation: true } : { threadId, userMessage: selection.source, computerSelectionContinuation: true, dataContext: selection.dataContext }).then(() => placeMoves.continued(bot, threadId, selection.mounted, surface, selection.fresh)).catch(error => {
+    const target = { ...computerTarget(surface, selection.selectedRemoteId)!, vpsAlias: selection.selectedVpsAlias };
+    if (!selection.requestOnly) store.patchTask(bot.id, threadId, { surface, surfaceSource: "auto" });
+    const text = `The computer selection is now ${computerRouting.label(target)}.${selection.fallbackNote ?? ""}${placeMoves.forBot(bot.id, threadId, selection.mounted, surface, selection.fresh)} Continue the ${selection.handoff ? "handed-off" : "user's original"} request using the tools mounted for this turn; verify the result before claiming success.\n\n${selection.text}`;
+    if (selection.handoff) directCoordinationSettlers.delete(generation!); /* the continuing turn owns the hand-off's result */ void startTurn(bot.id, text, selection.handoff ? { ...selection.handoff.opts, threadId, computerSelectionContinuation: true } : { threadId, userMessage: selection.source, computerSelectionContinuation: true, ...(selection.requestOnly ? { computerSelectionTarget: target } : {}), dataContext: selection.dataContext }).then(() => placeMoves.continued(bot, threadId, selection.mounted, surface, selection.fresh)).catch(error => {
       const why = `Could not continue on ${surfaceLabel(surface, conversationLanguage(threadId))}: ${error instanceof Error ? error.message : String(error)}`; selection.handoff?.opts?.coordination?.settle({ ok: false, text: why });
       if (store.taskByThread(bot.id, threadId)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: why, ok: false } }); });
   });
@@ -7325,7 +7329,7 @@ async function beginTurn(
     /** Harness-only provenance: never a client option, never inferred from the latest user line. */
     requestMessageId?: string;
     origin?: WorkOrigin; /** A check-back's wake (host/check-backs.ts), null when it has none: harness-only, like requestMessageId. */ checkBack?: CheckBackWake | null;
-    computerSelectionContinuation?: boolean;
+    computerSelectionContinuation?: boolean; computerSelectionTarget?: ComputerTarget;
     replyTo?: ReplyTarget;
     sendId?: string;
     via?: "call"; callId?: string;
@@ -7414,7 +7418,7 @@ async function beginTurn(
   const toolScope = toolScopeForTurn(bot.id);
   const stoppedComputer = stoppedExecution && !proactive.fence.confines(threadId) && !botApiThread(threadId)
     ? turnComputerPlan({ ...bot, toolScope }, {}, stoppedExecution, instance, builtInBrowserEnabled(cfg), inheritedTeamComputer(bot)?.id) : undefined;
-  const plan = stoppedComputer?.plan ?? turnSurfacePlan(bot, opts?.runOn, threadId);
+  let plan = stoppedComputer?.plan ?? turnSurfacePlan(bot, opts?.runOn, threadId);
   guestDrivenTurns.delete(threadId); linkLimits.begin(threadId, linkSays, instance.driverKind);
   const guestConfined = cloudGuestDriven(threadId) || cloudGuestDrivenHandoff(opts?.coordination?.id, opts?.origin) || botApiThread(threadId);
   if (guestConfined && instance.adapter.capabilities.guestTurns !== "confined") {
@@ -7714,10 +7718,20 @@ async function beginTurn(
       const dwebUrl = process.env.DWEB_URL?.trim();
       if (dwebUrl) integrations.dweb = { url: dwebUrl };
       let teamComputer = computerSkipped || proactive.fence.confines(threadId) || botApiThread(threadId) || (stoppedExecution && !stoppedComputer?.teamComputerId) ? undefined : inheritedTeamComputer(bot);
-      const cloudBackend = stoppedExecution?.cloudBackend ?? (teamComputer || opts?.runOn === "cloud" || bot.cloudBackend !== "vps" ? "box" : "vps");
+      let cloudBackend = stoppedExecution?.cloudBackend ?? (teamComputer || opts?.runOn === "cloud" || bot.cloudBackend !== "vps" ? "box" : "vps");
       const mountsComputerMcp = instance.adapter.capabilities.computerMcp === true;
       const mountsLocalComputer = localComputerAllowed(instance.adapter.capabilities.localComputerMcp, approvalModeForTurn(bot, commsDepth > 0, threadId));
       const dispatchTask = store.taskByThread(bot.id, threadId);
+      let remoteTargetId: string | undefined, namedVpsAlias = stoppedExecution?.vpsAlias, routedForRequest = false;
+      const canRoute = !userMessage.relayed && !userMessage.fromApp && !userMessage.peerAsk && !botDrivenConversation(task) && !stoppedExecution && !computerSkipped && !teamComputer && !opts?.runOn && !opts?.automationSource && !opts?.unattended &&
+        !opts?.commsDepth && !opts?.coordination && !opts?.cardContinuation && !guestConfined && !proactive.fence.confines(threadId) && bot.computer !== "off";
+      if (canRoute && (!opts?.computerSelectionContinuation || opts.computerSelectionTarget)) {
+        const route = await computerRouting.direct({ bot: { ...bot, toolScope }, threadId, engine: cloudEngine(instance, bot.modelSelection.model), canMountHost: mountsLocalComputer,
+          browserOn: builtInBrowserEnabled(cfg) && bot.browser !== false && instance.adapter.capabilities.browserMcp === true }, plan, dispatchTask, resolvedImages.text, opts?.computerSelectionTarget);
+        if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while checking its computers");
+        routedForRequest = plan !== route.plan; plan = route.plan; remoteTargetId = route.remoteDesktopId; namedVpsAlias = route.vpsAlias;
+      }
+      if (namedVpsAlias) { if (!computerRouting.registered().some(node => node.target.vpsAlias === namedVpsAlias)) throw new Error("The selected VPS is no longer registered."); cloudBackend = "vps"; }
       const handoffMayUseCloud = !computerSkipped && plan.computer === undefined && isHandedWork(opts?.coordination ? coordinator.node(opts.coordination.id) : undefined) && !teamComputer && cloudBackend === "box" && boat.boatConfigured(cfg)
         && canWorkOnCloud(cloudEngine(instance)) && !computerPlaceRefusal("box") && !cloudPlaceRefusal(cloudEngine(instance, bot.modelSelection.model), "works-on", bot.name) && !computerToolsRefusal(toolScope, "works-on", bot.name); setup.lap("workspace");
       const ownCloud = handoffMayUseCloud ? await ownCloudStateWithin(boat.boatStatus(cfg, bot.id)) : undefined, handoffOwnCloud = handoffUsesOwnCloud({ plan, handoffWork: Boolean(ownCloud), ownCloudState: ownCloud?.state }); if (handoffMayUseCloud) setup.lap("ownCloud");
@@ -7760,8 +7774,8 @@ async function beginTurn(
       const autoPinAllowed = () => {
         const liveBot = store.bot(bot.id);
         const liveTask = store.taskByThread(bot.id, threadId);
-        return !stoppedExecution && liveBot?.computer === undefined && !teamComputer && opts?.runOn !== "cloud" && !plan.pinned && !computerSkipped && !ownCloud?.unavailable &&
-          Boolean(liveTask && liveTask.surfaceSource !== "user");
+        return !stoppedExecution && !routedForRequest && liveBot?.computer === undefined && !teamComputer && opts?.runOn !== "cloud" && !plan.pinned && !computerSkipped && !ownCloud?.unavailable &&
+          Boolean(liveTask && !chosenPin(liveTask));
       };
       const pinAutoSurface = (surface: Surface) => {
         if (autoPinAllowed()) {
@@ -7934,7 +7948,6 @@ async function beginTurn(
           return false;
         }
       };
-      // An explicit place that cannot be attached fails the turn; it never quietly moves the work elsewhere.
       try {
         if (wants === "vm") {
           if (await attachLocalVm(true)) computerKind = "vm";
@@ -7947,7 +7960,7 @@ async function beginTurn(
             throw new Error("This bot cannot use the remote desktop. Check its model and desktop tool settings.");
           }
           integrations.localComputer = await remoteDesktops.mount(resourceOwner, bot.id, {
-            desktopId: stoppedComputer?.remoteDesktopId ?? remoteDesktopIdFor(bot, threadId),
+            desktopId: stoppedComputer?.remoteDesktopId ?? remoteTargetId ?? remoteDesktopIdFor(bot, threadId),
             isCurrent: () => directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId),
             onRejected: surfaceLazyClaimRejection("the remote desktop"),
             onClaimed: adoptClaimedCapture,
@@ -7959,8 +7972,8 @@ async function beginTurn(
         if ((wants === "cloud" || (wants === undefined && managedPolicy.computerAllowed("vps") && !computerProviderConfigTransitions.has("vps") && !computerToolsRefusal(toolScope, "works-on", bot.name))) && cloudBackend === "vps" &&
             canWorkOnCloud(cloudEngine(instance))) {
           vpsThreadStarted(bot.id, threadId);
-          const mounted = await mountBotVps(bot, resourceOwner, {
-            start: vps.vpsStartsForTurn({ wants, autoStartVps: bot.autoStartVps, automationSource: opts?.automationSource }),
+          const mounted = await mountBotVps(namedVpsAlias ? { ...bot, vpsAlias: namedVpsAlias } : bot, resourceOwner, {
+            start: !namedVpsAlias && vps.vpsStartsForTurn({ wants, autoStartVps: bot.autoStartVps, automationSource: opts?.automationSource }),
             onClaimed: (vpsCapture) => {
               pinAutoSurface("cloud");
               adoptClaimedCapture(vpsCapture);
@@ -8125,7 +8138,7 @@ async function beginTurn(
         if (used) store.patchTask(bot.id, threadId, { surface: used, surfaceSource: "auto" });
       }
       const computerSelection = computerSelectionTurns.get(threadId);
-      if (computerSelection) computerSelection.mounted = mountedComputer ?? (integrations.browser ? "browser" : undefined);
+      if (computerSelection) { computerSelection.mounted = mountedComputer ?? (integrations.browser ? "browser" : undefined); computerSelection.mountedRemoteId = remoteDesktops.mountedId(resourceOwner); computerSelection.mountedVpsAlias = computerKind === "vps" ? namedVpsAlias : undefined; }
       recordTurnPlace(bot.id, threadId, plan.computer === undefined && mountedComputer === "local" && integrations.browser ? "browser" : mountedComputer ?? (integrations.browser ? "browser" : null));
       // Never overlap a replacement with a cancelled adapter's pre-id window: wait for it, then revalidate this exact claim.
       setup.lap("sync"); await pendingCancelledProviderHandshakes.waitForClear(threadId); setup.lap("handshakeClear"); await lendingMemory?.prime(bot.id);
@@ -8211,7 +8224,7 @@ async function beginTurn(
       const execution: TurnExecutionCheckpoint = { modelSelection: { instanceId, model, effort, variant },
         destination: mountedComputer ?? (integrations.browser ? browserIsThePlace(plan) ? "browser" : null : "off"), browser: Boolean(integrations.browser),
         remoteDesktopId: remoteDesktops.mountedId(resourceOwner), teamComputerId: teamComputer?.id,
-        cloudBackend: mountedComputer === "cloud" ? cloudBackend : undefined,
+        cloudBackend: mountedComputer === "cloud" ? cloudBackend : undefined, vpsAlias: namedVpsAlias,
         localConsentRequired: mountedComputer === "local" && (stoppedExecution?.localConsentRequired || !namedPlace || placeSource === "auto-pin") };
       stopContinuations.dispatchDirect(threadId, botId, cwd, dispatchClaimId, userMessage, automated, opts?.trigger, execution, opts?.stoppedContinuation);
       // Re-decide from the soul actually sent, except on an unattended continuation wake, so a session started under an old soul never survives a soul change by laundering its record.
@@ -8247,7 +8260,7 @@ async function beginTurn(
         systemVolatile: prompt.volatile, systemRoster: prompt.roster,
         mentionTurn: tagged.length > 0,
         integrations,
-        ...(integrations.browser && browserIsThePlace(stoppedComputer?.plan ?? turnSurfacePlan(bot, undefined, threadId, true)) ? { preloadBrowserTools: true } : {}),
+        ...(integrations.browser && browserIsThePlace(routedForRequest || stoppedComputer ? plan : turnSurfacePlan(bot, undefined, threadId, true)) ? { preloadBrowserTools: true } : {}),
         ...skillsHost.turnSettings(bot, threadId, instance, managedPolicy.restrictsMcp(), cwd),
         cwd, ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
         botSettingsFile: botSettingsFile(bot),
@@ -9693,11 +9706,16 @@ async function runClaimedGroupMemberTurn(
   // Watch from claim: room setup can wedge before any provider event exists.
   watchdog.watch(threadId, bot.id);
 
-  // Mint only after claiming the fresh bot, so a deleted profile is never resurrected; "Works on" applies exactly as in a 1:1, so a room is no loophole.
   const inherited = inheritedTeamComputer(readyBot);
-  const roomComputer = turnComputerPlan(readyBot, topicExecution, stoppedExecution, instance, builtInBrowserEnabled(cfg), inherited?.id);
+  const roomComputer = await computerRouting.room({ bot: readyBot, threadId, engine: cloudEngine(instance, turnSelection.model),
+    canMountHost: localComputerAllowed(instance.adapter.capabilities.localComputerMcp, preparedApprovalMode), browserOn: builtInBrowserEnabled(cfg) }, {
+    mayRoute: !stoppedExecution && !roomGuestConfined && !roomLinkLimited && !orchestration && !cardContinuation && operation?.personStarted !== false && readyBot.computer !== "off",
+    text: operation?.personStarted && operation.requestMessageId === latestUser?.id && !latestUser?.relayed ? latestUser?.text : undefined,
+    settings: topicExecution, checkpoint: stoppedExecution, instance, inherited: inherited?.id,
+  });
+  if (isCancelled?.() || groupSpeakers.get(threadId) !== roomSpeaker || activeInternalGenerationByThread.get(threadId) !== internalGeneration) return false;
   const roomPlan = roomComputer.plan, roomTeamComputer = roomComputer.teamComputerId ? inherited : undefined;
-  const roomCloudProvider = stoppedExecution?.cloudBackend ?? (!roomTeamComputer && readyBot.cloudBackend === "vps" ? "vps" : "box");
+  const roomCloudProvider = stoppedExecution?.cloudBackend ?? (!roomTeamComputer && (roomComputer.vpsAlias || readyBot.cloudBackend === "vps") ? "vps" : "box");
   if (roomPlan.computer === "cloud" && computerProviderConfigTransitions.has(roomCloudProvider)) throw new Error(serverLine(threadLanguage(threadId), "server.rooms.providerUpdating", { bot: readyBot.name }));
   if (roomPlan.pinned && (roomGuestConfined || roomLinkLimited)) throw new Error("This turn cannot use a room topic's explicitly selected computer.");
   const roomKind = roomTeamComputer ? "box" : roomPlan.computer === "local" ? "thisComputer" : roomPlan.computer === "vm" ? "localVm"
@@ -9782,7 +9800,7 @@ async function runClaimedGroupMemberTurn(
       if (roomCloudProvider === "vps") {
         vpsThreadStarted(readyBot.id, threadId);
         roomVpsBotId = readyBot.id;
-        const mounted = await mountBotVps(readyBot, resourceOwner, { start: true, onClaimed: showClaimedScreen });
+        const mounted = await mountBotVps(roomComputer.vpsAlias ? { ...readyBot, vpsAlias: roomComputer.vpsAlias } : readyBot, resourceOwner, { start: !roomComputer.vpsAlias, onClaimed: showClaimedScreen });
         if (!roomSetupIsCurrent()) return false;
         if (!("integration" in mounted)) throw new Error(mounted.problem ?? "the VPS computer could not be created or reached");
         integrations.localComputer = mounted.integration;
@@ -10065,7 +10083,7 @@ async function runClaimedGroupMemberTurn(
     if (operation?.personStarted && operation.requestMessageId && !orchestration && (!cardContinuation || operation.stoppedContinuation)) {
       stopContinuations.dispatch({ threadId, botId: bot.id, requestMessageId: operation.requestMessageId, cwd: cwd ?? null,
         execution: { destination: roomComputer.destination ?? null, surface: roomComputer.surface, modelSelection: turnSelection,
-          teamComputerId: roomComputer.teamComputerId, cloudBackend: roomPlan.computer === "cloud" ? roomCloudProvider : undefined,
+          teamComputerId: roomComputer.teamComputerId, cloudBackend: roomPlan.computer === "cloud" ? roomCloudProvider : undefined, vpsAlias: roomComputer.vpsAlias,
           browser: Boolean(integrations.browser), localConsentRequired: stoppedExecution?.localConsentRequired,
           remoteDesktopId: remoteDesktops.mountedId(resourceOwner) } }, internalGeneration);
     }
@@ -11347,7 +11365,7 @@ const loginMailCodes = createLoginMailCodes({ dataDir: DATA_DIR, cfg: () => cfg,
 const { fillLoginForTurn } = createFillLoginTurn({
   mailCodes: loginMailCodes, turnActive: (turn) => internalCapabilityIsActive(turn as InternalCapability),
   place: signInPlace, current: (bot, threadId) => botForThread(bot.id, threadId) ?? bot, builtInBrowserOn: () => builtInBrowserEnabled(cfg),
-  browserSelectable, moveToBrowser: (turn) => selectTurnPlace(turn, "browser"), myChrome: (bot) => usesMyChrome(bot.browserProfile),
+  browserSelectable, moveToBrowser: (turn) => selectTurnPlace(turn, { surface: "browser" }), myChrome: (bot) => usesMyChrome(bot.browserProfile),
   target: botBrowserTarget, claim: claimTurnResource, withSecretInput: (session, spec, fill, ctx) => browserRuntime.withSecretInput(session, spec, fill, ctx),
   logins: botLogins, onePasswordTrouble: () => botLogins.onePassword.status().error, loginInput, remember: (value, kind, bots) => heldSecrets.remember(value, kind, bots),
   stepContext: (bot, turn) => stepContext(bot, turn, () => liveTurnByThread.get(turn.threadId) ?? null),
@@ -12792,38 +12810,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         threadId: internalCapability.threadId,
       });
       if (path === "/api/internal/computer/select" && (method === "GET" || method === "POST")) {
-        const source = computerSelectionTurns.get(internalCapability.threadId);
-        const bot = store.projectBotForTask(internalSender.id, internalCapability.threadId);
-        const canSelect = Boolean(source && source.generation === internalCapability.generation && bot && bot.computer !== "off");
-        if (!bot) return json(res, 403, { error: "Computer selection belongs to a direct bot conversation." });
-        const asked = method === "POST" ? (await readInternalBody()).surface : undefined, browserOnly = canSelect && Boolean(source?.handoff);
-        if (browserOnly && method === "POST" && !handoffSurface(asked)) return json(res, 403, { error: HANDOFF_BROWSER_ONLY }); const requested = browserOnly && method === "POST" ? handoffSurface(asked) : asked;
-        const request = directRequestOwners.get(internalCapability.threadId);
-        const refusal = canSelect ? undefined : bot.computer === "off" ? COMPUTER_OFF_REFUSAL : computerPickRefusal(request?.generation === internalCapability.generation ? request.kind : undefined);
-        if (method === "POST" && refusal) return json(res, 403, { error: refusal });
-        if (method === "POST" && requested !== "auto" && !parseSurface(requested)) {
-          return json(res, 400, { error: "surface must be auto, cloud, vm, local, browser, or remote" });
-        }
-        const unoffered = CLOUD_HOME && method === "POST" && requested !== "auto" ? cloudHomePlaceRefusal(parseSurface(requested)!) : undefined;
-        const options = (await selectableComputers(bot)).filter(option => !browserOnly || option.surface === "browser"), chosen = browserOnly ? undefined : chosenPlace(store.taskByThread(bot.id, internalCapability.threadId), bot.computer);
-        const current = source ? source.mounted ?? "off" : await computerPreviewSurface(bot, bot.threadId);
-        requireActiveInternalCapability();
-        if (method === "GET") return json(res, 200, { current, canSelect, browserProfile: { id: bot.browserProfile ?? "", name: browserProfileLabel(bot.browserProfile, cfg.browserProfiles ?? []), changedBy: "the person, in this bot's Browser tab; a Chief of Staff can set it for an idle teammate with propose_profile" }, ...(refusal ? { why: refusal } : browserOnly ? { why: HANDOFF_BROWSER_ONLY } : {}), ...(chosen ? { chosen, chosenNote: `The person chose ${surfaceLabel(chosen)} for this conversation, and auto keeps it while it is available. Select another place only when they ask for one or it is unavailable.` } : {}), options });
-        if (computerSelectionTurns.get(internalCapability.threadId) !== source) return json(res, 409, { error: "The user request ended before its computer was selected." });
-        if (unoffered) return json(res, 409, { error: unoffered, options });
-        const claim = autoVmClaims.get(internalCapability.threadId);
-        const startsOnFirstCall = claim?.owner.generation === internalCapability.generation && claim.startsComputer === true && !claim.failed;
-        const picked = pickComputer(options, requested, current, startsOnFirstCall, chosen);
-        const option = picked.option;
-        if (!option?.available) return json(res, 409, { error: option?.reason ?? "No configured computer or browser is available. Open the Screen panel to set one up.", options });
-        if (!source!.selected && picked.current) {
-          return json(res, 200, { status: "ready", surface: current, message: option.ready
-            ? "This computer is already selected. Use its mounted tools."
-            : "This computer is already selected. It starts on its first call; use its mounted tools." });
-        }
-        if (!selectTurnPlace(internalCapability, option.surface, option.canCreate && !option.ready && !option.canStart)) return json(res, 409, { error: "A computer switch is already pending. End this turn to continue there." });
-        return json(res, 200, { status: "pending", surface: option.surface,
-          message: `End this turn now without using the previous computer tools. OpenMausBot will continue the original request on ${option.label} with a fresh tool connection.` });
+        const { threadId, generation } = internalCapability, bot = store.projectBotForTask(internalSender.id, threadId), request = directRequestOwners.get(threadId);
+        const reply = await computerSelectionResponse({ bot, task: store.taskByThread(internalSender.id, threadId), method, generation, readBody: readInternalBody,
+          selection: () => computerSelectionTurns.get(threadId), refusal: bot?.computer === "off" ? COMPUTER_OFF_REFUSAL : computerPickRefusal(request?.generation === generation ? request.kind : undefined),
+          cloudHome: Boolean(CLOUD_HOME), options: selectableComputers, preview: (bot) => computerPreviewSurface(bot, bot.threadId), requireActive: requireActiveInternalCapability,
+          remote: remoteDesktops, registered: computerRouting.registered, vpsOption: computerRouting.vpsOption, browserProfileName: (bot) => browserProfileLabel(bot.browserProfile, cfg.browserProfiles ?? []), label: computerRouting.label,
+          startsOnFirstCall: () => { const claim = autoVmClaims.get(threadId); return claim?.owner.generation === generation && claim.startsComputer === true && !claim.failed; },
+          select: (target, fresh, requestOnly) => selectTurnPlace(internalCapability, target, fresh, requestOnly) });
+        return json(res, reply.status, reply.body);
       }
       if (method === "POST" && path === "/api/internal/hook") {
         const body = await readBody(req), turnEnded = !internalCapabilityIsActive(internalCapability); if (turnEnded && !lateToolResults.holder(req.headers.authorization)) return json(res, 401, { error: TURN_ENDED_REFUSAL });

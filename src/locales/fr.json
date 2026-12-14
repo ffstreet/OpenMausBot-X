@@ -950,7 +950,7 @@
   "chat.findShortcut": "Rechercher dans la conversation (⌘F)",
   "chat.stop": "Arrêter",
   "chat.stopTurn": "Arrêter ce tour",
-  "chat.computer": "Écran du bot",
+  "chat.computer": "Ordinateur par défaut",
   "chat.watchScreen": "Regarder",
   "chat.watchScreenHint": "Regarder ce que fait le bot sur son écran",
   "chat.inspector": "Inspecteur",

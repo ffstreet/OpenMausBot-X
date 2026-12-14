@@ -169,7 +169,7 @@ posixOnly("VPS turn routing e2e (fake ACP fleet + fake docker over SSH)", () => 
   let askerDump: string;
   let dockerLog: string;
 
-  type ApiBody = Record<string, string | boolean | null | RoutineSchedule | { instanceId: string; model: string } | { sshAlias: string } | { timeoutMinutes: number }>;
+  type ApiBody = Record<string, string | boolean | null | RoutineSchedule | { instanceId: string; model: string } | { sshAlias: string } | { name: string; sshAlias: string }[] | { timeoutMinutes: number }>;
 
   const api = async (method: string, path: string, body?: ApiBody): Promise<{ status: number; body: any }> => {
     const res = await fetch(`${BASE}${path}`, {
@@ -584,6 +584,30 @@ global.setTimeout = (fn, ms, ...args) => schedule(fn, ms === ${TEST_IDLE_MINUTES
     } finally {
       writeFileSync(gateFile, "open");
       await api("POST", `/api/bots/${bot.id}/interrupt`, {});
+    }
+  }, 30_000);
+
+  it("uses a named registered VPS without switching the bot's configured backend or provisioning a desktop", async () => {
+    expect((await api("PUT", "/api/config", { vps: { sshAlias: "production-vps" },
+      vpsServers: [{ name: "Remote lab", sshAlias: "lab-vps" }] })).status).toBe(200);
+    const bot = (await api("POST", "/api/bots")).body.bot;
+    try {
+      rmSync(gateFile, { force: true });
+      rmSync(`${acpDump}.mcp.json`, { force: true });
+      writeFileSync(join(dirname(dockerLog), "container.name"), vpsContainerName(bot.id));
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { browser: false, cloudBackend: "box", computer: null,
+        modelSelection: { instanceId: "vps", model: "fake-model" } })).status).toBe(200);
+      const before = readFileSync(dockerLog, "utf8").length;
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Use Remote lab to inspect the desktop." })).status).toBe(202);
+      await until(async () => existsSync(`${acpDump}.mcp.json`), "the named VPS turn");
+      const tools = JSON.parse(readFileSync(`${acpDump}.mcp.json`, "utf8"));
+      expect(tools.find((tool: { name: string }) => tool.name === "computer")?.args).toContain("lab-vps");
+      expect(readFileSync(dockerLog, "utf8").slice(before)).not.toMatch(/ssh:\/\/lab-vps (?:run|start|pull|build) /);
+      expect((await botById(bot.id)).cloudBackend).toBe("box");
+    } finally {
+      writeFileSync(gateFile, "open");
+      await api("POST", `/api/bots/${bot.id}/interrupt`, {});
+      await api("DELETE", `/api/bots/${bot.id}`);
     }
   }, 30_000);
 

@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createServer as createRfbServer } from "rfb2";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { writeFileAtomic } from "./atomic.ts";
 import { freePortBlock } from "./testing/ports.ts";
@@ -467,7 +468,7 @@ describe("surface pin provenance against the real server", () => {
     await stop();
   }, 60_000);
 
-  it.skipIf(process.platform === "linux")("never puts a thread chosen for the Local VM on this computer when the VM can't be had", async () => {
+  it.skipIf(process.platform === "linux")("falls back to the bot's default when the conversation's Local VM is unavailable", async () => {
     mkdirSync(dirname(cuaDescriptor), { recursive: true });
     writeFileSync(cuaDescriptor, JSON.stringify({
       mode: "embedded", status: "ready", socketPath: join(home, "cua.sock"),
@@ -482,21 +483,87 @@ describe("surface pin provenance against the real server", () => {
       resetTurn();
       vmState({ failed: true });
       await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Use the private desktop.", threadId: task.threadId });
-      const lastRow = async () => {
-        const { messages } = await apiOk("GET", `/api/threads/${task.threadId}/messages?limit=30`);
-        return String(messages.filter((message: any) => message.kind !== "digest").at(-1)?.tool?.name ?? "");
-      };
-      await until(() => lastRow(), (row) => row.startsWith("error:"));
+      const sent = await dump();
+      expect(mountedComputer(sent)?.env.OMB_CUA_COMMAND).toBe("/fixture/cua-driver");
+      expect(sent.systemPrompt).toContain("fell back to this computer");
+      writeFileSync(finishFile, "finish");
       await idle(bot.id, task.threadId);
-      // Refused before any engine started: no tools at all, so none on this computer.
-      expect(existsSync(dumpFile)).toBe(false);
-      expect(await lastRow()).toMatch(/Clear this conversation's place/);
       expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "vm", surfaceSource: "user" });
       await apiOk("DELETE", `/api/bots/${bot.id}`);
     } finally {
       rmSync(cuaDescriptor, { force: true });
     }
     await stop();
+  }, 60_000);
+
+  it("routes a named remote desktop, then the bot default, then Auto without storing those choices", async () => {
+    await start(true);
+    const connections: string[] = [], pointer: unknown[] = [], keys: unknown[] = [];
+    async function desktop(name: string, width: number) {
+      const remote = createRfbServer({ width, height: 2, password: "fixture1" }, connection => {
+        connections.push(name);
+        connection.on("updateRequest", () => connection.sendUpdate([{
+          type: "pixels", x: 0, y: 0, width, height: 2, data: Buffer.alloc(width * 8),
+        }]));
+        connection.on("pointer", event => pointer.push(event));
+        connection.on("key", event => keys.push(event));
+      });
+      await new Promise<void>(resolve => remote.listen(0, "127.0.0.1", resolve));
+      return { remote, port: (remote.address() as { port: number }).port };
+    }
+    const fallback = await desktop("Default node", 2);
+    const preferred = await desktop("Named node", 3);
+    const close = (node: typeof fallback) => new Promise<void>(resolve => node.remote.close(() => resolve()));
+    try {
+      const [named, defaultNode] = await Promise.all([preferred, fallback].map((node) => apiOk("POST", "/api/remote-desktops", {
+        kind: "vnc", name: node === preferred ? "Named node" : "Default node", host: "127.0.0.1", port: node.port, password: "fixture1",
+      }).then(value => value.desktop)));
+      const { bot } = await apiOk("POST", "/api/bots", { name: "Remote routing bot" });
+      await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: "remote", remoteDesktopId: defaultNode.id, browserProfile: "guest" });
+      const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
+      const turn = async () => {
+        resetTurn();
+        await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "请用 Named node 打开测试窗口", threadId: task.threadId });
+        return dump();
+      };
+      const finish = async () => {
+        writeFileSync(finishFile, "finish");
+        await idle(bot.id, task.threadId);
+      };
+      const sent = await turn();
+      expect(connections).toEqual(["Named node"]);
+      const rpc = async (name: string, args = {}) => {
+        const response = await fetch(base + "/api/internal/computer/mcp", {
+          method: "POST", headers: { authorization: `Bearer ${mountedComputer(sent).env.OMB_MCP_TOKEN_COMPUTER}`, "content-type": "application/json" },
+          body: JSON.stringify({ method: "tools/call", params: { name, arguments: args } }),
+        });
+        expect(response.status).toBe(200);
+        const { result } = await response.json() as any;
+        expect(result.isError).toBeUndefined();
+        return result;
+      };
+      expect((await rpc("screenshot")).content[0].text).toContain("3 × 2");
+      await rpc("click", { x: 1, y: 1 });
+      await rpc("type_text", { text: "a" });
+      await until(() => [pointer.length, keys.length], ([clicks, strokes]) => clicks === 2 && strokes === 2);
+      await finish();
+      await close(preferred);
+      const second = await turn();
+      expect(mountedComputer(second)).toBeDefined();
+      expect(second.systemPrompt).toContain('fell back to "Default node"');
+      await finish();
+      await close(fallback);
+      const third = await turn();
+      expect(third.mcpConfig.mcpServers.browser).toBeDefined();
+      expect(third.systemPrompt).toContain("fell back to Auto");
+      await finish();
+      expect(savedTask(bot.id, task.threadId)?.remoteDesktopId).toBeUndefined();
+      expect(readRegistry(data).bots.find((record: any) => record.id === bot.id)).toMatchObject({ computer: "remote", remoteDesktopId: defaultNode.id });
+      expect(named.id).not.toBe(defaultNode.id);
+    } finally {
+      await stop();
+      await Promise.all([preferred, fallback].filter(node => node.remote.listening).map(close));
+    }
   }, 60_000);
 
   it("clears a select_computer pin to a cloud computer that fails, and keeps a person's pin", async () => {
@@ -534,9 +601,11 @@ describe("surface pin provenance against the real server", () => {
     await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { surface: "cloud" });
     resetTurn();
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Use the cloud computer.", threadId: task.threadId });
-    await until(() => lastRow(), row => row.startsWith("error:"));
+    const fallback = await dump();
+    expect(fallback.systemPrompt).toContain("fell back to Auto");
+    writeFileSync(finishFile, "finish");
     await idle(bot.id, task.threadId);
-    expect(await lastRow()).toBe("error: Cloud desktops can't start right now. It isn't anything you did. Clear this conversation's place in the composer to continue.");
+    expect(await lastRow()).not.toMatch(/^error:/);
     expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "cloud", surfaceSource: "user" });
     boatDown = false;
     await apiOk("DELETE", `/api/bots/${bot.id}`);

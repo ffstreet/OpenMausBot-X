@@ -948,7 +948,7 @@
   "chat.findShortcut": "बातचीत में खोजें (⌘F)",
   "chat.stop": "रोकें",
   "chat.stopTurn": "यह बारी रोकें",
-  "chat.computer": "बॉट की स्क्रीन",
+  "chat.computer": "डिफ़ॉल्ट कंप्यूटर",
   "chat.watchScreen": "देखें",
   "chat.watchScreenHint": "देखें कि बॉट अपनी स्क्रीन पर क्या कर रहा है",
   "chat.inspector": "इंस्पेक्टर",

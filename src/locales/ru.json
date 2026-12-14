@@ -2178,7 +2178,7 @@
   "chat.findShortcut": "Найти в беседе (⌘F)",
   "chat.stop": "Стоп",
   "chat.stopTurn": "Остановить этот ход",
-  "chat.computer": "Экран бота",
+  "chat.computer": "Компьютер по умолчанию",
   "chat.watchScreen": "Смотреть",
   "chat.watchScreenHint": "Смотреть, что бот делает на своём экране",
   "chat.advancedOnly": "В расширенном режиме",

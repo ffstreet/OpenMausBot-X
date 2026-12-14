@@ -1088,7 +1088,7 @@
   "chat.findShortcut": "Знайти в розмові (⌘F)",
   "chat.stop": "Стоп",
   "chat.stopTurn": "Зупинити цей запит",
-  "chat.computer": "Екран бота",
+  "chat.computer": "Комп’ютер за замовчуванням",
   "chat.watchScreen": "Дивитися",
   "chat.watchScreenHint": "Дивитися, що бот робить на своєму екрані",
   "chat.inspector": "Інспектор",

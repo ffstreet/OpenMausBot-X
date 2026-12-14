@@ -54,8 +54,8 @@ export class RemoteCuaDesktop {
 
   constructor(target: RemoteCuaConfig) { this.#target = target; }
 
-  async prepare() {
-    await this.#connect(this.#life.signal);
+  async prepare(signal?: AbortSignal) {
+    await this.#connect(signal ? AbortSignal.any([signal, this.#life.signal]) : this.#life.signal);
   }
 
   stop() {

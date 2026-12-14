@@ -1181,7 +1181,7 @@
   "chat.findShortcut": "In der Unterhaltung suchen (⌘F)",
   "chat.stop": "Stopp",
   "chat.stopTurn": "Diesen Zug stoppen",
-  "chat.computer": "Bildschirm des Bots",
+  "chat.computer": "Standardcomputer",
   "chat.watchScreen": "Zusehen",
   "chat.watchScreenHint": "Zusehen, was der Bot auf seinem Bildschirm macht",
   "chat.inspector": "Inspektor",

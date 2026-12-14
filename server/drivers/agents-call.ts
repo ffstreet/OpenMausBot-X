@@ -387,8 +387,8 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (args.surface !== undefined && (typeof args.surface !== "string" || !["auto", "cloud", "vm", "local", "browser", "remote"].includes(args.surface))) {
       return { text: "Choose auto, cloud, vm, local, browser or remote. Omit surface to inspect connected choices.", isError: true };
     }
-    const result = await api("/api/internal/computer/select", args.surface === undefined ? undefined : {
-      method: "POST", body: JSON.stringify({ surface: args.surface }),
+    const result = await api("/api/internal/computer/select", args.surface === undefined && args.computer_name === undefined ? undefined : {
+      method: "POST", body: JSON.stringify({ surface: args.surface, computerName: args.computer_name }),
     });
     return { text: JSON.stringify(result) };
   }

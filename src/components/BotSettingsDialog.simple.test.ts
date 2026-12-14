@@ -1012,7 +1012,7 @@ describe("the Bot settings page", () => {
       ["memory", "What it remembers", []],
       ["skills", "Skills", []],
       ["folder", "Working folder", []],
-      ["where", "Where Scout works", []],
+      ["where", "Scout’s default computer", []],
       ["apps", "Apps it can use", ["Signed-in sites"]],
       ["access", "Access", ["Before Scout acts", "In this conversation"]],
       ["check-work", "Check before done", []],

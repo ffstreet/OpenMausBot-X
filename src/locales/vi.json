@@ -1679,7 +1679,7 @@
   "chat.findShortcut": "Tìm trong cuộc trò chuyện (⌘F)",
   "chat.stop": "Dừng",
   "chat.stopTurn": "Dừng lượt này",
-  "chat.computer": "Màn hình của bot",
+  "chat.computer": "Máy tính mặc định",
   "chat.watchScreen": "Xem",
   "chat.watchScreenHint": "Xem bot đang làm gì trên màn hình của nó",
   "chat.advancedOnly": "Ở chế độ Nâng cao",

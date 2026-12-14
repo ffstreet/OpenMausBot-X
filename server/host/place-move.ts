@@ -62,6 +62,12 @@ export interface ComputerSelection<Opts, Outcome, Source, Data> {
   handoff?: { opts: Opts; outcome?: Outcome };
   mounted?: Surface;
   selected?: Surface;
+  mountedRemoteId?: string;
+  mountedVpsAlias?: string;
+  selectedRemoteId?: string;
+  selectedVpsAlias?: string;
+  requestOnly?: boolean;
+  fallbackNote?: string;
   /** The move creates the cloud desktop it goes to. */
   fresh?: boolean;
   previousSurface?: Surface;

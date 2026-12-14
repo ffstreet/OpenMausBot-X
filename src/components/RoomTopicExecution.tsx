@@ -81,7 +81,7 @@ function RoomTopicExecution({ groupId, task, member, onClose }: { groupId: strin
     </div>
     <p className="text-[12px] text-ink-secondary">{t("room.execution.nextMessage")}</p>
     <div className="mt-1 flex flex-wrap items-center justify-between gap-1">
-      <span>{t("chat.computer")}</span>
+      <span>{t("place.chipTitle")}</span>
       <div className="flex items-center gap-1">
         <span className="text-ink-secondary">{task.surface ? t(placeLabelKey(task.surface)) : follow}</span>
         <PlaceChip bot={pickerBot} task={task} disabled={saving} followLabel={follow} live={false} onPin={pickPlace} />

@@ -14,6 +14,7 @@ export type TurnExecutionCheckpoint = {
   remoteDesktopId?: string;
   teamComputerId?: string;
   cloudBackend?: "box" | "vps";
+  vpsAlias?: string;
   browser?: boolean;
   localConsentRequired?: boolean;
 };
