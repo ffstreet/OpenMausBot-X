@@ -675,6 +675,20 @@ file owned by the server account, with a `password` and an optional
 `username`. In this mode the bot has screenshots and keyboard and pointer
 input. When the CUA SSH host is configured, it takes precedence over VNC.
 
+To register a Windows desktop, open **Settings → Remote Desktop → Add remote
+desktop** and choose **Windows VNC over SSH**. Enter the Windows OpenSSH
+account and the VNC password and port. Supply the verified SSH host public key
+or add it to the server's known-hosts file. The SSH server must allow forwarding
+to the VNC listener on Windows loopback.
+
+On x64 Windows, select **Install TightVNC on this computer** to set up the
+server during registration. Use an SSH account with administrator privileges
+and a new eight-character VNC password. OpenMausBot checks the downloaded
+installer's checksum, configures TightVNC to accept loopback connections, and
+checks that it can capture a frame before it saves the desktop. Leave the
+option unchecked to register an existing VNC server. Removing the registration
+removes its saved connection details. TightVNC is managed on the Windows host.
+
 ## Running on a container platform (Railway, Render, Kubernetes, Cloud Run)
 
 These platforms run the image's own command, with no `--init`, and usually

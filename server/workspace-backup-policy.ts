@@ -80,7 +80,7 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (/^remote-teammates\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // Saved website logins and their key never leave the computer they were saved on, nor does the key sealing webhook secrets
   // or the Grok Bot connector's key.
-  if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|webhook-key|grok-connector-key|remote-desktops\.json\.enc|remote-desktops-key|remote-desktop-ssh\.json\.enc)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|webhook-key|grok-connector-key|remote-desktops\.json\.enc|remote-desktops-key|remote-desktop-(?:ssh|windows)\.json\.enc)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A mailbox's sealed store and the key beside it: together they would restore its passwords in the clear.
   if (legacyMailboxCredentialPath(path)) return true;
   // A Cloud home's connected-apps installation: its connected accounts belong to it, so a copy would share them.

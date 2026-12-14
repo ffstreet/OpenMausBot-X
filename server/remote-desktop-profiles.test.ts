@@ -48,3 +48,30 @@ it("preserves ordinary profiles and standalone tunnels across a rollback and old
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("stores the Windows tunnel's two passwords privately and keeps them scoped to its address", () => {
+  const dir = mkdtempSync(join(tmpdir(), "omb-windows-vnc-profile-"));
+  try {
+    const profiles = createRemoteDesktopProfiles(dir);
+    const input = {
+      kind: "windows-vnc-ssh", name: "Windows", host: "windows.example.test", username: "owner",
+      password: "ssh-secret", vncPassword: "desktop1", vncPort: 5901, installVnc: true,
+    } as const;
+    const result = profiles.save(input);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const id = result.profile.id;
+    const reopened = createRemoteDesktopProfiles(dir);
+    expect(reopened.get(id)).toMatchObject({ password: "ssh-secret", vncPassword: "desktop1" });
+    expect(reopened.get(id)).not.toHaveProperty("installVnc");
+    expect(JSON.stringify(reopened.list())).not.toMatch(/ssh-secret|desktop1|installVnc/);
+    expect(reopened.save({ ...input, name: "Renamed", password: undefined, vncPassword: undefined }, id).ok).toBe(true);
+    expect(reopened.save({ ...input, host: "other.example.test", password: undefined, vncPassword: undefined }, id).ok).toBe(false);
+    expect(reopened.save({ ...input, vncPort: 5902, vncPassword: undefined }, id).ok).toBe(false);
+    expect(excludedWorkspaceAuthPath("remote-desktop-windows.json.enc")).toBe(true);
+    expect(reopened.remove(id)).toBe(true);
+    expect(reopened.list()).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

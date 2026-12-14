@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { remoteDesktopInput, type createRemoteDesktopProfiles } from "../remote-desktop-profiles.ts";
+import { installWindowsVnc } from "../windows-vnc-install.ts";
 import type { BotRecord } from "../store.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -17,6 +18,7 @@ export function createRemoteDesktopRoutes(deps: {
   desktopId(bot: BotRecord): string | undefined;
   capture(bot: BotRecord, id: string | undefined): Promise<{ png: string; format: string }>;
 }): RouteHandler {
+  const installs = new Set<string>();
   return async ({ req, res, path, method, auth, json, readBody, url }) => {
     const preview = /^\/api\/bots\/([\w-]+)\/remote-desktop\/preview$/.exec(path);
     if (path !== pathRoot && !path.startsWith(pathRoot + "/") && !preview) return PASS;
@@ -48,9 +50,33 @@ export function createRemoteDesktopRoutes(deps: {
     }
     const parsed = remoteDesktopInput.safeParse(await readBody(req, 100_000));
     if (!parsed.success) return json(res, 400, { error: "Check the connection name, address, port and credentials." });
-    const result = deps.profiles.save(parsed.data, id);
-    if (!result.ok) return json(res, result.status, { error: result.error });
-    deps.changed();
-    return json(res, id ? 200 : 201, { desktop: result.profile });
+    const input = parsed.data;
+    const install = input.kind === "windows-vnc-ssh" && input.installVnc === true;
+    const save = () => {
+      const result = deps.profiles.save(input, id);
+      if (!result.ok) return json(res, result.status, { error: result.error });
+      deps.changed();
+      return json(res, id ? 200 : 201, { desktop: result.profile });
+    };
+    if (install && id) return json(res, 400, { error: "Automatic installation is only available when adding a remote desktop." });
+    if (!id && (install || installs.size > 0) && deps.profiles.list().length + installs.size >= 50) {
+      return json(res, 409, { error: "A workspace can save up to 50 remote desktops." });
+    }
+    if (!install) return save();
+    const { password, vncPassword } = input;
+    if (!password || vncPassword?.length !== 8) {
+      return json(res, 400, { error: "Enter the SSH password and an eight-character VNC password." });
+    }
+    const key = JSON.stringify([input.host.toLowerCase(), input.port ?? 22]);
+    if (installs.has(key)) return json(res, 409, { error: "A VNC installation is already running for this address." });
+    installs.add(key);
+    try {
+      await installWindowsVnc({ ...input, password, vncPassword, vncPort: input.vncPort ?? 5900 });
+    } catch (error) {
+      return json(res, 502, { error: error instanceof Error ? error.message : "Windows VNC installation could not be confirmed." });
+    } finally {
+      installs.delete(key);
+    }
+    return save();
   };
 }

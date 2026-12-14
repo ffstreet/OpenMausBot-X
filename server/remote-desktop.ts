@@ -12,7 +12,9 @@ import { controlRefusal, type ControlState } from "./control-client.ts";
 import { compileToolSchema } from "./mcp-schema-validator.ts";
 import { prepareRemoteSsh, type RemoteSshPassword } from "./remote-ssh.ts";
 
-type VncOverSsh = Omit<RemoteSshPassword, "kind"> & { kind: "vnc-ssh"; host: string };
+type VncOverSsh = Omit<RemoteSshPassword, "kind"> & { host: string } & (
+  { kind: "vnc-ssh" } | { kind: "windows-vnc-ssh"; vncPassword: string; vncPort: number }
+);
 
 export type RemoteDesktopConfig =
   | { port: number; credentialsFile: string }
@@ -312,7 +314,7 @@ async function openVncTunnel(target: VncOverSsh, signal: AbortSignal) {
     close = disposeTunnel;
     const ssh = spawn(command, ["-o", "ClearAllForwardings=no", ...args, "-N", "-o", "NumberOfPasswordPrompts=1", "-o", "ServerAliveInterval=15",
       "-o", "ServerAliveCountMax=2", "-o", "ExitOnForwardFailure=yes",
-      "-L", `${path}:127.0.0.1:5900`, "--", target.host], {
+      "-L", `${path}:127.0.0.1:${target.kind === "windows-vnc-ssh" ? target.vncPort : 5900}`, "--", target.host], {
       env: { ...process.env, ...env }, stdio: "ignore", windowsHide: true,
     });
     close = () => { ssh.kill(); };
@@ -354,7 +356,10 @@ export class RemoteDesktop {
 
   constructor(target: RemoteDesktopConfig) { this.#target = target; }
 
-  get #tunnel() { return "kind" in this.#target && this.#target.kind === "vnc-ssh" ? this.#target : undefined; }
+  get #tunnel() {
+    const target = this.#target;
+    return "kind" in target && (target.kind === "vnc-ssh" || target.kind === "windows-vnc-ssh") ? target : undefined;
+  }
   get #handshakeTimeoutMs() { return this.#tunnel ? tunneledHandshakeTimeoutMs : handshakeTimeoutMs; }
   get #actionTimeoutMs() { return this.#tunnel ? tunneledActionTimeoutMs : actionTimeoutMs; }
   get #screenshotTimeoutMs() { return this.#tunnel ? tunneledScreenshotTimeoutMs : actionTimeoutMs; }
@@ -389,6 +394,7 @@ export class RemoteDesktop {
     const tunnel = this.#tunnel;
     const credentials = "credentialsFile" in target ? await readCredentials(target.credentialsFile)
       .catch(() => { throw new Error("The remote desktop credential file is missing, invalid or not private."); })
+      : tunnel?.kind === "windows-vnc-ssh" ? { password: tunnel.vncPassword }
       : { username: target.username, password: target.password };
     const host = !tunnel && "host" in target ? target.host : "127.0.0.1";
     const loopback = host === "127.0.0.1" || host === "::1";
@@ -404,7 +410,7 @@ export class RemoteDesktop {
       if (tunnel) forwarding = await openVncTunnel(tunnel, handshake.signal);
       client = await connect({
         ...(forwarding ? { path: forwarding.path } : { host, port: target.port }), ...credentials,
-        security: forwarding ? [security.ARD] : credentials.username
+        security: forwarding ? [tunnel?.kind === "windows-vnc-ssh" ? security.VNC : security.ARD] : credentials.username
           ? loopback ? [security.ARD, security.X509Plain] : [security.X509Plain]
           : loopback ? [security.VNC, security.X509Vnc] : [security.X509Vnc],
         tls: { rejectUnauthorized: true, checkServerIdentity: (_, cert) => checkServerIdentity(host, cert), ...(ca ? { ca } : {}) },
@@ -413,8 +419,9 @@ export class RemoteDesktop {
       });
     } catch (cause) {
       forwarding?.close();
-      throw new Error(tunnel
-        ? "Couldn't connect to the Mac through SSH. Check the SSH host key and account, and allow that account in Screen Sharing."
+      throw new Error(tunnel?.kind === "windows-vnc-ssh"
+        ? "Couldn't connect to VNC through SSH. Check the SSH host key and account, and the VNC port and password."
+        : tunnel ? "Couldn't connect to the Mac through SSH. Check the SSH host key and account, and allow that account in Screen Sharing."
         : "The remote desktop could not be reached or authenticated. Check its tunnel and credentials.", { cause });
     } finally {
       signal.removeEventListener("abort", cancel);

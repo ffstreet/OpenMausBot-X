@@ -8,9 +8,10 @@ import { SettingsGroup, SettingsRows } from "./SettingsPrimitives";
 export type RemoteDesktopSummary = {
   id: string;
   name: string;
-  kind: "deployment" | "vnc" | "cua" | "vnc-ssh";
+  kind: "deployment" | "vnc" | "cua" | "vnc-ssh" | "windows-vnc-ssh";
   host?: string;
   port?: number;
+  vncPort?: number;
   username?: string;
   auth?: "alias" | "password" | "key";
   privateKeyConfigured?: boolean;
@@ -36,6 +37,9 @@ type Draft = {
   hostKey: string;
   auth: Auth;
   autoUnlock: boolean;
+  installVnc: boolean;
+  vncPort: string;
+  vncPassword: string;
 };
 
 /** The sign-in strings. en.json and zh.json carry them; a pack without them reads these English lines. */
@@ -57,6 +61,7 @@ function draftOf(desktop?: RemoteDesktopSummary): Draft {
     kind: desktop?.kind === "deployment" ? "vnc" : desktop?.kind ?? "vnc",
     name: desktop?.name ?? "", host: desktop?.host ?? "",
     port: desktop?.port?.toString() ?? "", username: desktop?.username ?? "", password: "", certificate: "",
+    installVnc: false, vncPort: desktop?.vncPort?.toString() ?? "", vncPassword: "",
     privateKey: "", hostKey: "", auth, autoUnlock: desktop?.autoUnlock ?? false,
   };
 }
@@ -67,6 +72,7 @@ const buttonClass = "rounded-lg bg-control px-3 py-1.5 font-medium text-ink hove
 export function RemoteDesktopSettings() {
   const protocolId = useId();
   const authId = useId();
+  const installHintId = useId();
   const [desktops, setDesktops] = useState<RemoteDesktopSummary[]>([]);
   const [editor, setEditor] = useState<{ id?: string; draft: Draft }>();
   const [pending, setPending] = useState(false);
@@ -91,6 +97,11 @@ export function RemoteDesktopSettings() {
     const body = { kind: draft.kind, name: draft.name, host: draft.host, ...(draft.kind === "vnc" ? {
       port: Number(draft.port || 5900), username: draft.username || undefined, password: secret || undefined,
       certificate: draft.certificate || undefined,
+    } : draft.kind === "windows-vnc-ssh" ? {
+      port: draft.port ? Number(draft.port) : undefined, username: draft.username,
+      password: draft.password || undefined, hostKey: draft.hostKey.trim() || undefined,
+      vncPort: Number(draft.vncPort || 5900), vncPassword: draft.vncPassword || undefined,
+      installVnc: draft.installVnc || undefined,
     } : draft.kind === "vnc-ssh" ? {
       port: draft.port ? Number(draft.port) : undefined, username: draft.username,
       password: draft.password || undefined, hostKey: draft.hostKey.trim() || undefined, autoUnlock: draft.autoUnlock || undefined,
@@ -123,8 +134,9 @@ export function RemoteDesktopSettings() {
   };
 
   const draft = editor?.draft;
-  const field = (key: keyof Omit<Draft, "kind" | "auth" | "autoUnlock">, label: string, options: {
+  const field = (key: keyof Omit<Draft, "kind" | "auth" | "autoUnlock" | "installVnc">, label: string, options: {
     type?: string; placeholder?: string; multiline?: boolean; required?: boolean; min?: number; max?: number;
+    minLength?: number; maxLength?: number; pattern?: string;
   } = {}) => {
     const props = {
       className: inputClass, value: draft?.[key] ?? "", ...options, multiline: undefined, autoComplete: "off",
@@ -141,6 +153,8 @@ export function RemoteDesktopSettings() {
 
   // An edit keeps the saved password or key when the person leaves the field empty; a new profile must enter one.
   const saved = editor?.id ? desktops.find(item => item.id === editor.id) : undefined;
+  const windows = draft?.kind === "windows-vnc-ssh";
+  const tunneled = windows || draft?.kind === "vnc-ssh";
   const hasSecret = draft?.auth === "password" ? saved?.passwordConfigured : draft?.auth === "key" ? saved?.privateKeyConfigured : false;
 
   return <SettingsGroup label={t("place.remote")} block="remote-desktops"><SettingsRows>
@@ -160,12 +174,13 @@ export function RemoteDesktopSettings() {
           {field("name", t("remoteDesktop.name"), { required: true })}
           <div className="grid gap-1">
             <label htmlFor={protocolId}>{t("remoteDesktop.protocol")}</label>
-            <Select id={protocolId} className="w-full" value={draft.kind} onChange={event => {
+            <Select id={protocolId} className="w-full" value={draft.kind} disabled={saved?.kind === "windows-vnc-ssh"} onChange={event => {
               const kind = event.target.value as Draft["kind"];
               setEditor({ id: editor.id, draft: { ...draftOf(), name: draft.name, kind } });
             }}>
               <option value="vnc">VNC</option>
               <option value="vnc-ssh">{t("remoteDesktop.vncSsh")}</option>
+              {(!editor.id || saved?.kind === "windows-vnc-ssh") && <option value="windows-vnc-ssh">{t("remoteDesktop.windowsVncSsh")}</option>}
               <option value="cua">{t("remoteDesktop.macSsh")}</option>
             </Select>
           </div>
@@ -180,14 +195,29 @@ export function RemoteDesktopSettings() {
               <option value="key">{tr("authKey")}</option>
             </Select>
           </div>}
-          {field("host", t(draft.kind === "vnc-ssh" ? "remoteDesktop.sshHost"
+          {field("host", t(tunneled ? "remoteDesktop.sshHost"
             : draft.kind === "cua" && draft.auth === "alias" ? "remoteDesktop.sshAlias" : "remoteDesktop.host"), { required: true })}
-          {draft.kind === "vnc-ssh" ? <>
+          {tunneled ? <>
             {field("port", t("remoteDesktop.sshPort"), { type: "number", placeholder: "22", min: 1, max: 65535 })}
             {field("username", t("remoteDesktop.sshUsername"), { required: true })}
-            {field("password", t("remoteDesktop.sshPassword"), { type: "password", required: saved?.kind !== "vnc-ssh" })}
+            {field("password", t("remoteDesktop.sshPassword"), { type: "password", required: saved?.kind !== draft.kind })}
             {field("hostKey", tr("hostKeyOptional"), { multiline: true })}
-            <span className="text-ink-secondary">{t("remoteDesktop.vncSshHint")}</span>
+            {windows ? <>
+              {field("vncPort", t("remoteDesktop.vncPort"), { type: "number", placeholder: "5900", min: 1, max: 65535 })}
+              {field("vncPassword", t("remoteDesktop.windowsVncPassword"), {
+                type: "password", required: !editor.id, minLength: draft.installVnc ? 8 : 1, maxLength: 8,
+                pattern: draft.installVnc ? "[!-~]{8}" : "[!-~]{1,8}",
+              })}
+              {!editor.id && <div className="grid gap-1">
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={draft.installVnc} aria-describedby={draft.installVnc ? installHintId : undefined} onChange={event => {
+                    setEditor({ ...editor, draft: { ...draft, installVnc: event.target.checked } });
+                  }} />
+                  {t("remoteDesktop.installVnc")}
+                </label>
+                {draft.installVnc && <span id={installHintId} className="text-ink-secondary">{t("remoteDesktop.installVncHint")}</span>}
+              </div>}
+            </> : <span className="text-ink-secondary">{t("remoteDesktop.vncSshHint")}</span>}
           </> : (draft.kind === "vnc" || draft.auth !== "alias") && <>
             {field("port", t("remoteDesktop.port"), { type: "number", placeholder: draft.kind === "vnc" ? "5900" : "22" })}
             {field("username", t("remoteDesktop.username"), { required: draft.kind === "cua" })}
@@ -196,7 +226,7 @@ export function RemoteDesktopSettings() {
             {field("password", t("remoteDesktop.password"), { type: "password", required: !editor.id })}
             {field("certificate", t("remoteDesktop.certificate"), { multiline: true })}
             <span className="text-ink-secondary">{t("remoteDesktop.vncHint")}</span>
-          </> : draft.kind === "vnc-ssh" ? null : draft.auth === "password" ? <>
+          </> : tunneled ? null : draft.auth === "password" ? <>
             {field("password", t("remoteDesktop.password"), { type: "password", required: !hasSecret })}
             {field("hostKey", tr("hostKeyOptional"), { multiline: true })}
             <span className="text-ink-secondary">{tr("passwordHint")}</span>
@@ -213,9 +243,10 @@ export function RemoteDesktopSettings() {
           </label>}
         </fieldset>
         <div className="flex flex-wrap gap-2">
-          <button type="submit" className={buttonClass} disabled={pending}>{t("common.save")}</button>
+          <button type="submit" className={buttonClass} disabled={pending}>{draft.installVnc ? t("remoteDesktop.installVncAndSave") : t("common.save")}</button>
           <button type="button" className={buttonClass} disabled={pending} onClick={() => setEditor(undefined)}>{t("common.cancel")}</button>
         </div>
+        {pending && draft.installVnc && <p className="text-ink-secondary" role="status">{t("remoteDesktop.installingVnc")}</p>}
       </form> : <button type="button" className={`${buttonClass} justify-self-start`} onClick={() => setEditor({ draft: draftOf() })}>{t("remoteDesktop.add")}</button>}
       {error && <p className="text-danger" role="alert">{error}</p>}
     </div>

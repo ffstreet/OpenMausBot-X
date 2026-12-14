@@ -8,7 +8,7 @@ import { prepareRemoteSsh, type RemoteSshPassword } from "./remote-ssh.ts";
 export type RemoteMacUnlockTarget = { host: string; identity: RemoteSshPassword };
 
 export function macUnlockTarget(profile: SavedRemoteDesktop | undefined): RemoteMacUnlockTarget | undefined {
-  if (!profile || profile.kind === "vnc" || !profile.autoUnlock) return;
+  if (!profile || profile.kind === "vnc" || profile.kind === "windows-vnc-ssh" || !profile.autoUnlock) return;
   if (profile.kind === "vnc-ssh") {
     const { host, username, password, port, hostKey } = profile;
     return { host, identity: { kind: "password", username, password, port, hostKey } };
