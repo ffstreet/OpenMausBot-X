@@ -83,6 +83,8 @@ export interface SkillsLibraryHostDeps {
   projectVmWorkspace?(bot: BotRecord, threadId: string): string | undefined;
   /** The computers and clouds a bot runs on by default, which device-scoped workspace skills follow. */
   skillDeviceIds?(bot: BotRecord): string[];
+  /** False for a folder on a drive macOS would ask about first: a listing never reads it until a turn has asked. */
+  driveReady?(folder: string): boolean;
 }
 
 /** The engine instance a turn runs on. */
@@ -221,11 +223,12 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
    * resume. */
   const threadFolder = (bot: BotRecord, threadId: string, privateOnly = false): string | null => {
     const task = store.taskByThread(bot.id, threadId);
-    if (task?.cwd !== undefined) return task.cwd;
+    const ready = (folder: string | null) => (folder && deps.driveReady?.(folder) === false ? null : folder);
+    if (task?.cwd !== undefined) return ready(task.cwd);
     const own = join(TASK_WORKSPACES_DIR, bot.id, threadId);
     if (privateOnly) return own;
     if (task && Object.keys(task.resumeCursors ?? {}).length > 0) return null;
-    return bot.cwd ?? own;
+    return ready(bot.cwd ?? own);
   };
   /** Outside a turn, what the bot's main conversation would load. */
   const nativesFor = (bot: BotRecord, threadId = bot.threadId, instance = deps.instanceOf?.(bot.modelSelection.instanceId), cwd?: string | null) => {
@@ -526,7 +529,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       const available = modelInvocableSkills(importsFor(bot, assigned, instance, roomNames)).filter((skill) => !ws.some((one) => one.name === skill.name));
       const listed = listedImports(bot, available);
       return skillsSystemPrompt(liveBot(bot), assigned, threadId === undefined ? undefined : conversationStartedAt(threadId), roomNames) +
-        workspaceSkillsPrompt(ws) +
+        workspaceSkillsPrompt(modelInvocableSkills(ws)) +
         importedSkillsPrompt(listed, available.length - listed.length) + projectSkillsPrompt(project) +
         (skillsLibraryEnabled(cfg) || !skillBurgerEnabled(cfg) ? "" : workflowSkillsPrompt(bot.id, undefined, new Set([...listSkills(bot.id).map((skill) => skill.name), ...(roomNames ?? [])]))); // with the library on, saved workflows are every-bot library skills already
     },
@@ -537,7 +540,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       const assigned = conversationSkills(bot, threadId);
       const ws = workspaceSkillsForBot(wsBot(bot), new Set(resolveBotSkills(liveBot(bot), assigned).map((skill) => skill.name)));
       const imported = listedImports(bot, modelInvocableSkills(importsFor(bot, assigned, instance))).filter((skill) => !ws.some((one) => one.name === skill.name));
-      return [...ws, ...imported];
+      return [...modelInvocableSkills(ws), ...imported];
     },
 
     turnSkillFiles,

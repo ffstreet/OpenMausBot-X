@@ -8,6 +8,7 @@ import { t } from "@/lib/i18n";
 import { closeRoomPanel } from "@/lib/room-panel";
 import { responderShortLabel } from "@/lib/room-responder";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { imeComposing } from "@/lib/send-key";
 import type { LocaleKey } from "@/locales";
 import type { Bot, Group } from "@/state/store";
 import { sameItems, useStoreSelector } from "@/state/store-select";
@@ -54,6 +55,10 @@ function InstructionsRow({ group }: { group: Group }) {
     editRef.current?.focus();
   }, [bulletin.open]);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (imeComposing(event.nativeEvent)) {
+      if (event.key === "Escape") event.stopPropagation();
+      return;
+    }
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();

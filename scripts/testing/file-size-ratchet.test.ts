@@ -16,19 +16,20 @@ const HARD_CAP = 2000;
 const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
-  "server/index.ts": 14694,
+  "server/index.ts": 14676,
   "src/state/store.tsx": 3238,
-  "electron/main.mjs": 3107,
-  "server/store.ts": 2240,
-  "src/components/Sidebar.tsx": 1613,
-  "server/drivers/claude.ts": 1793,
-  "server/drivers/acp/core.ts": 1514,
+  "electron/main.mjs": 3004,
+  "electron/home-window.node-test.mjs": 1027,
+  "server/store.ts": 2229,
+  "src/components/Sidebar.tsx": 1602,
+  "server/drivers/claude.ts": 1781,
+  "server/drivers/acp/core.ts": 1512,
   "server/drivers/codex.ts": 1570,
-  "server/routines.ts": 1528,
+  "server/routines.ts": 1527,
   "src/components/ComputerPanel.tsx": 1771,
   "src/components/RoutineCalendarPage.tsx": 1445,
   "server/config.ts": 1191,
-  "src/components/ChatView.tsx": 1178,
+  "src/components/ChatView.tsx": 1010,
   "server/routine-requests.ts": 1445,
   "src/components/LocalComputerSection.tsx": 1433,
   "src/components/CursorAvatar.tsx": 1047,
@@ -40,6 +41,7 @@ const LINES: Record<string, number> = {
   "src/components/PhoneSetupFlow.tsx": 1085,
   "server/cli.ts": 1052,
   "server/meetings/meetbot.ts": 1047,
+  "server/mcp-oauth.ts": 1022,
   "packages/phone-protocol/src/wire.ts": 1002, // The driver wire contract: one shared file keeps every request and reply shape together.
   "electron/data-dir-lease.node-test.mjs": 846, // the data-folder lease's own tests: many platform cases (Windows probes in data-dir-lease-windows.node-test.mjs)
 };

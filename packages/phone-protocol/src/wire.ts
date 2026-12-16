@@ -39,7 +39,7 @@ import type { BotLiveOverride, LiveCallRecord, LiveCallState, LiveCodexProgressF
 import type { TaskClosedBy, TaskCreation, TaskOpenedBy } from "./task-provenance.ts"; import type { RoomThreadCloser, RoomThreadOwner } from "./room-threads.ts";
 import type { CompanionEndpointsSnapshot } from "./responses.ts";
 import type { GroupThreadUsage, TaskUsage } from "./task-usage.ts";
-export type { GroupThreadUsage, TaskUsage } from "./task-usage.ts";
+export type { GroupThreadUsage, TaskUsage, TaskUsageBilling } from "./task-usage.ts";
 /** What a team bot's main chat is called, beside each person's own chats. */
 export const SHARED_CHAT_TITLE = "Shared chat";
 /** What a bot's main thread is called until a person names it: never its first message or a generated title. */
@@ -121,6 +121,7 @@ export interface WireTask extends InboxTask, HandoffStatusField, TaskCreation {
   /** Read by nothing: a conversation keeps no mark of the outside work it held, and a saved one stays only so a record still loads. */ outside?: true;
   /** An outside caller opened this thread through the bot's API, so only it may continue it; such a thread is outside too. */ botApi?: true; /** Opened with a key its owner marked as acting for them: at the bot's own level, not outside, while that key still does (server/bot-api-host.ts). */ botApiAsOwner?: true;
   /** Set when a bot, not a person, opened this thread. */ openedBy?: TaskOpenedBy;
+  /** Show and tell's own conversation with this bot: its turns end without a "done" notice or an unread mark. */ quiet?: true;
   /** On a team's server: one person's conversation, seen by them alone (never by another member or an admin). */
   private?: true;
   /** On a team's server: a private conversation its person shared, never private again. `sharedWith`: shared with one person,
