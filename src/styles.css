@@ -67,6 +67,7 @@
   --color-skill-link: light-dark(#125dc0, #8abaff);
   color-scheme: var(--code-color-scheme);
   color: var(--color-skill-link);
+}
 .mention-editor-mirror, .mention-editor-ghost {
   border-color: transparent;
 }
