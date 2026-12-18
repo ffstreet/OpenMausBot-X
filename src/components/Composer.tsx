@@ -806,7 +806,7 @@ export function Composer({
         )}
         <div className={singleRow ? cn("min-w-0 flex-1 rounded-[26px] px-3 py-1.5", ELEVATED_FLOAT) : "contents"}>
         {replyTo && <ComposerReplyStrip message={replyTo} fallbackName={bot?.name} onClear={onClearReply} />}
-        <div data-composer-row className={cn("flex items-end", simpleDock ? "gap-1.5" : stacked ? "flex-wrap gap-x-1 gap-y-1.5" : "gap-1")}>
+        <div data-composer-row className={cn("flex items-end", simpleDock ? "gap-1.5" : stacked ? "flex-wrap gap-x-2 gap-y-2" : "gap-1")}>
           <input
             ref={fileInput}
             type="file"
@@ -947,7 +947,7 @@ export function Composer({
               callBotId={callShown && bot && !group && !placed ? bot.id : undefined}
               onPin={pinPlace} extraItems={extraItems.length ? extraItems : undefined} />
           )}
-          <div data-composer-actions style={composerOrderStyle(composerLayout.order)} className={cn("flex items-center", simpleDock ? "gap-2" : "gap-1", stacked && "ms-auto")}>
+          <div data-composer-actions style={composerOrderStyle(composerLayout.order)} className={cn("flex items-center", simpleDock ? "gap-2" : "gap-1", stacked && "ms-auto min-h-8 self-end touch:min-h-10")}>
           {!locked && <ComposerTurnControls threadId={threadId} messages={messages} mayAct={state.config?.team ? mayAct : undefined}
             showStop={simpleDock ? stoppable : busy && mayStop} showContinue={!busy && !stoppable && !blocking}
             onStop={() => { tapHaptic(); interruptTurn(); }} compact={simpleDock} inSlot={stopInSlot} slot={slot.button} />}
