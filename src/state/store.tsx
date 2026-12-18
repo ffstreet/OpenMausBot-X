@@ -355,31 +355,8 @@ export interface BotProject {
 
 export type ProjectUpdatePatch = { name?: string; emoji?: string | null };
 
-export function threadApprovalModes(bot: Pick<Bot, "approvalMode" | "autoApprove" | "tasks">): ApprovalMode[] {
-  return (bot.tasks ?? []).map((task) => approvalModeFor({
-    approvalMode: task.approvalMode ?? (task.autoApprove === undefined ? bot.approvalMode : undefined),
-    autoApprove: task.autoApprove ?? bot.autoApprove,
-  }));
-}
-
-export function currentTaskBot(bot: Bot, threadId = bot.threadId): Bot {
-  const task = bot.tasks?.find((candidate) => candidate.threadId === threadId);
-  if (!task) return bot;
-  return {
-    ...bot,
-    threadId,
-    modelSelection: task.modelSelection ?? bot.modelSelection,
-    approvalMode: task.approvalMode ?? (task.autoApprove === undefined ? bot.approvalMode : undefined),
-    autoApprove: task.autoApprove ?? bot.autoApprove,
-    alwaysAllow: task.alwaysAllow ?? bot.alwaysAllow,
-    activity: task.activity ?? bot.activity,
-    busy: task.busy ?? (task.activity ? task.activity === "working" || task.activity === "waiting-on-you" : bot.busy),
-    unread: task.unread ?? bot.unread,
-    pinnedMessageId: task.pinnedMessageId,
-    turnStartedAt: task.turnStartedAt ?? null,
-    waitingForTeammates: task.waitingForTeammates ?? false,
-  };
-}
+import { currentTaskBot, threadApprovalModes } from "./current-task-bot";
+export { currentTaskBot, threadApprovalModes };
 
 function openedUnreadDivider(state: AppState, threadId: string, unread: boolean, messages: readonly Message[], lastReadMessageId?: string, hasMore?: boolean): AppState["unreadDivider"] {
   return unread ? unreadDividerFor(threadId, messages, lastReadMessageId, hasMore) : placeUnreadDivider(state.unreadDivider?.threadId === threadId ? state.unreadDivider : null, threadId, messages, Boolean(hasMore));

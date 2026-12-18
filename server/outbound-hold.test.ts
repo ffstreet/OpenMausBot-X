@@ -39,6 +39,7 @@ function setup(bot: HoldBot) {
       appended.push({ threadId, message: row });
       return row;
     },
+    bot: (id: string) => (id === bot.id ? bot : undefined),
     messagesFor: (threadId: string) => appended.filter((entry) => entry.threadId === threadId).map((entry) => entry.message),
     patchMessage: (threadId: string, messageId: string, patch: Record<string, unknown>) => {
       patches.push({ threadId, messageId, patch });
@@ -48,6 +49,7 @@ function setup(bot: HoldBot) {
       activity.push(`task:${value}`);
       return null;
     },
+    roomActivity: () => undefined,
     taskByThread: () => ({ busy: true }),
   };
   const outboundRequests = new OutboundRequestService();
