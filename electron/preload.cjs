@@ -141,13 +141,17 @@ ipcRenderer.on("desktop-language:changed", (_event, language) => {
   languageChoice = language;
   for (const listener of languageListeners) listener(language);
 });
+function updateOffer() {
+  try { return ipcRenderer.sendSync("update:offered"); } catch { return false; }
+}
 const onHomePage = !isLocalPage && mainConfirms("home:page");
+const updateMode = updateOffer();
 const onOwnHomePage = !isLocalPage && !onHomePage && mainConfirms("own-home:page");
 const pointCloud = !isLocalPage && !desktopRemoteClient && process.platform === "darwin" && mainConfirms("point-and-ask:cloud");
 const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([
   ...REMOTE_SAFE,
   ...(pointCloud ? ["pointAndAsk", "pointCaptures", "onChatLink"] : []),
-  ...(mainConfirms("update:offered") ? ["updater"] : []),
+  ...(updateMode === true ? ["updater"] : []),
   ...(onHomePage ? HOME_PAGE : onOwnHomePage ? OWN_HOME_PAGE : []),
 ]);
 
