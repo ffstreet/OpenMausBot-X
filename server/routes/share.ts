@@ -11,7 +11,7 @@ import type { WireBot, WireGroup } from "../../shared/wire.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import { PackageImportError, importPackageDocument, importTeamManifest, type PackageImportDeps, type PackageImportResult } from "../package-import.ts";
 import { profileRevision } from "../profile-revision.ts";
-import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import { fromPairedDevice, ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { Routine } from "../routines.ts";
 import { fetchGithubTemplate, GithubTemplateError, isGithubTemplateLink } from "../share-github.ts";
 import { publishToRepo, readRepoFolder, readSignedInGithubFolder, repoFolder, repoFolderOf, repoName, type GithubConnection } from "../share-github-repo.ts";
@@ -246,9 +246,9 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
     const record = host.record(id);
     return Boolean(record) && (record!.botId === undefined || deps.bots(auth).some((bot) => bot.id === record!.botId));
   };
-  const readers = (auth: RequestAuth, localPort: number | undefined): ImportReaders => ({
+  const readers = (auth: RequestAuth, paired: boolean, localPort?: number): ImportReaders => ({
     localFolders: deps.localFolders, fetchTemplate: deps.fetchTemplate, library: deps.library?.templates ?? null,
-    ...(deps.github ? { github: () => deps.github!(deps.personOf?.(auth) ?? null) } : {}),
+    ...(!paired && deps.github ? { github: () => deps.github!(deps.personOf?.(auth) ?? null) } : {}),
     ...(deps.localFolders && ownerOrAdmin(auth) ? { localRepositoryPort: localPort, signedInGithub: true } : {}),
   });
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
@@ -291,11 +291,13 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
       const body = await readBody(req, SHARE_FOLDER_MAX_BYTES * 2);
       const source = importSource(body);
       if (typeof source === "string") return json(res, 400, { error: source });
+      // Security: a paired phone adds a library template or a GitHub link, never a folder of this computer or files it sends.
+      if (fromPairedDevice(req, auth) && ("path" in source || "files" in source)) return json(res, 403, { error: "Choose a folder on your computer." });
       const overwrite = parseOverwrite(body);
       if (overwrite === null) return json(res, 400, { error: "Choose an existing bot from the import preview." });
       if (overwrite && !ownerOrAdmin(auth)) return json(res, 403, { error: "Only the workspace owner or an admin can overwrite a bot." });
       try {
-        const folder = await readImport(source, readers(auth, req.socket?.localPort));
+        const folder = await readImport(source, readers(auth, fromPairedDevice(req, auth), req.socket?.localPort));
         const agent = botTemplate(folder);
         if (url.searchParams.get("preview") === "1") {
           const result: TemplateImportPreview = { details: host.preview(folder) };

@@ -22,6 +22,7 @@ export function EffortRow({
   className,
   label,
   compact = false,
+  allowPersistent = true,
   onSelectionChange,
 }: {
   bot: Bot;
@@ -30,6 +31,7 @@ export function EffortRow({
   className?: string;
   label?: ReactNode;
   compact?: boolean;
+  allowPersistent?: boolean;
   onSelectionChange?: (selection: ModelSelection) => void;
 }) {
   const state = useStoreSelector((s) => ({ instances: s.instances }), sameFields), dispatch = useStoreDispatch();
@@ -38,7 +40,7 @@ export function EffortRow({
   if (instance?.capabilities?.modelVariants) {
     return <ModelVariantRow bot={bot} threadId={threadId} updateBotDefault={updateBotDefault} className={className} label={label} compact={compact} quiet={compact} onSelectionChange={onSelectionChange} />;
   }
-  const levels = offeredEffortLevels(instance, selection.model);
+  const levels = offeredEffortLevels(instance, selection.model).filter((level) => allowPersistent || level !== "persistent");
   if (!levels?.length) return null;
 
   const choose = (effort: EffortLevel | undefined) => {
