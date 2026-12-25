@@ -1,5 +1,5 @@
 import type { RoomCreateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
-import { validateBotCwd } from "../bot-cwd.ts";
+import { validateRoomFolderCwd } from "../remote-cwd.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { GroupDefaultResponder, GroupRecord, Store } from "../store.ts";
@@ -134,7 +134,7 @@ export function createGroupRoutes(deps: GroupRouteDeps): RouteHandler {
 
       const patch: Partial<Pick<GroupRecord, "cwd" | "defaultResponder" | "bulletin" | "setupCompletedAt" | "setupSkippedAt">> = {};
       if (body.action === "complete") {
-        const checked = validateBotCwd(body.cwd ?? null);
+        const checked = validateRoomFolderCwd(body.cwd ?? null);
         if (!checked.ok) return json(res, 400, { error: checked.error });
         if (typeof body.bulletin !== "string") return json(res, 400, { error: "bulletin must be a string" });
         if (body.bulletin.length > 12_000) return json(res, 400, { error: "bulletin must be at most 12000 characters" });
