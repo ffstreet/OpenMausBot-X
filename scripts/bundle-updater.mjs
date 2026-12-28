@@ -10,6 +10,7 @@ import { dirname, join, sep } from "node:path";
 import { patchAppImageUpdater } from "./patch-appimage-updater.mjs";
 import { patchForkUpdater } from "./patch-fork-updater.mjs";
 import { patchMacUpdater } from "./patch-mac-updater.mjs";
+import { patchNsisUpdater } from "./patch-nsis-updater.mjs";
 import { patchOrganizationUpdater } from "./patch-organization-updater.mjs";
 import { patchStagingIdUpdater } from "./patch-staging-id-updater.mjs";
 
@@ -34,5 +35,5 @@ await build({
 
 // Throws when upstream's shape moved, so a bundle that would silently break
 // AppImage launchers never reaches a release.
-await writeFile(outfile, patchForkUpdater(patchStagingIdUpdater(patchOrganizationUpdater(patchMacUpdater(patchAppImageUpdater(await readFile(outfile, "utf8")))))));
-console.log("patched AppImage replacement, native Mac staging readiness, one-shot organisation relaunch fork release selection and no staging id on the wire");
+await writeFile(outfile, patchForkUpdater(patchNsisUpdater(patchStagingIdUpdater(patchOrganizationUpdater(patchMacUpdater(patchAppImageUpdater(await readFile(outfile, "utf8"))))))));
+console.log("patched fork release selection, Windows launch confirmation, AppImage replacement, native Mac staging readiness, one-shot organisation relaunch and no staging id on the wire");

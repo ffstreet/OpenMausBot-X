@@ -162,7 +162,7 @@ describe.each(SEND_KEYS)("in %s mode", (mode) => {
     const sheet = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
     const edit = [...(sheet?.querySelectorAll<HTMLButtonElement>('[role=menuitem]') ?? [])].find((item) => (item.textContent ?? "").startsWith("Edit"))!;
     flushSync(() => edit.click());
-    const editor = () => host.querySelector<HTMLTextAreaElement>("textarea:not([aria-label])")!;
+    const editor = () => host.querySelector<HTMLTextAreaElement>("[data-chat-bubble] textarea")!;
     expect(editor().value).toBe("Try the new model");
     expectSendKey(mode, editor, () => sends().length);
     expect(sends()).toEqual([expect.objectContaining({ type: "editMessage", messageId: "ask", text: "Try the new model" })]);
@@ -401,6 +401,16 @@ describe("a message sent while a one-to-one bot works", () => {
     ]);
     flushSync(() => choices[2]!.click());
     expect(sends().at(-1)).toMatchObject({ type: "send", text: "start again with this", followUp: "restart" });
+  });
+
+  it("queues while the AI account is still unknown, instead of offering Steer or Stop and send", () => {
+    fixture.instances = [];
+    render(createElement(Composer, { bot: working }));
+    expect(textarea().placeholder).toBe("Pepper is working. Sends when this turn finishes");
+    type(textarea(), "later");
+    press(textarea());
+    expect(followUps()).toEqual(["queue"]);
+    expect(host.textContent).not.toContain("Stop and send");
   });
 
   it("always queues for a bot whose turn cannot be steered, and still offers restart", () => {

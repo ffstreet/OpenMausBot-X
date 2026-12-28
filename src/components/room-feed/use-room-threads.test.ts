@@ -27,4 +27,14 @@ describe("the feed's threads", () => {
     delete tasks[2]!.pinned;
     expect(order()).toEqual(["old", "middle", "new"]);
   });
+
+  it("keeps an unread room thread reachable when it has no first line", () => {
+    const empty = { ...summary("hidden", 2), first: null };
+    const hidden = task("hidden", { unread: true });
+    const tasks = [task("visible"), hidden, task("empty")];
+    const summaries = [summary("visible", 10), empty, { ...empty, threadId: "empty" }];
+    expect(feedThreads(tasks, summaries).map(({ task }) => task.threadId)).toEqual(["hidden", "visible"]);
+    expect(feedThreads([{ ...hidden, unread: false }], summaries)).toEqual([]);
+    expect(feedThreads([{ ...hidden, archivedAt: 0 }], summaries)).toEqual([]);
+  });
 });

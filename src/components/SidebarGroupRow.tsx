@@ -19,10 +19,10 @@ import { useRoomFeed } from "./room-feed/use-room-feed";
 import { groupPreview } from "./sidebar-preview";
 import { groupDisplayName } from "@/lib/group-name";
 
-export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, density, query = "", onMenu, onOpen }: {
+export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, density, compact: oneLine, query = "", onMenu, onOpen }: {
   group: Group;
   viewerEmail?: string | null;
-  density: SidebarDensity;
+  density: SidebarDensity; compact?: boolean;
   query?: string;
   onMenu?: (menu: { groupId: string; x: number; y: number }) => void;
   /** A default group nobody opened yet (DefaultGroupRow): what a click or New thread does. */
@@ -40,6 +40,7 @@ export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, d
   }, [selected]);
   const hasThreadList = !group.historyArchive && !feed && ((group.tasks?.length ?? 1) > 1 || Boolean(query));
   const expanded = !group.dm && threadsOpen && density !== "icons" && hasThreadList;
+  const compact = oneLine && density !== "icons";
   const simpleRow = !advanced && density === "comfortable";
   const railTile = !advanced && density === "icons";
   const roomBusy = Boolean(group.busyBotId) || Boolean(group.working);
@@ -74,7 +75,7 @@ export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, d
         "relative flex w-full items-center rounded-md text-left", SIMPLE_ROW_FOCUS,
         density === "icons" ? (railTile ? "h-[54px] justify-center" : "justify-center px-1 py-1.5") : simpleRow
           ? cn("gap-2.5 rounded-xl py-2 pr-2 group-hover:pr-9 group-focus-within:pr-9 max-md:pr-9 touch:pr-9 md:h-[54px] md:py-0", !group.dm && hasThreadList ? "pl-6" : "pl-2") : "gap-2 py-1.5 pl-6 pr-9",
-        selected && !expanded ? rowSelectedSurface : "hover:bg-ink/[0.06]",
+        selected && !expanded ? rowSelectedSurface : "hover:bg-ink/[0.06]", compact && "gap-2 rounded-lg py-1 md:h-[34px] max-md:py-1.5",
       )}
       title={density === "icons" ? iconLabel : undefined}
       aria-label={density === "icons" ? iconLabel : undefined}
@@ -84,10 +85,10 @@ export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, d
         <div className={cn("flex items-baseline justify-between gap-2", simpleRow && "pr-7")}>
           <span className="truncate text-[14px] font-medium leading-5 text-ink">{groupDisplayName(group)}</span>
           {advanced && selected && last && !expanded && <span className="shrink-0 text-[12px] font-medium leading-4 text-ink-secondary">{formatTime(last.at)}</span>}
-          {!simpleRow && expanded && group.unread && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={t("task.unreadMany")} />}
+          {!simpleRow && (expanded || compact) && group.unread && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={t("task.unreadMany")} />}
           {simpleRow && !expanded && group.unread && <RowDot />}
         </div>
-        {!expanded && <div className="flex items-center justify-between gap-2">
+        {!compact && !expanded && <div className="flex items-center justify-between gap-2">
           <span className="truncate text-[13px] leading-[18px] text-ink-secondary">{group.historyArchive ? historyLabel : group.description || (feed && feedPreview(group)) || groupPreview(group, bots, instances, advanced)}</span>
           {!simpleRow && group.unread && <span className="size-2 shrink-0 rounded-full bg-accent" />}
         </div>}

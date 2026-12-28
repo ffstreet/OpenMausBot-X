@@ -49,7 +49,7 @@ function setup(bot: HoldBot) {
       activity.push(`task:${value}`);
       return null;
     },
-    roomActivity: () => undefined,
+    roomActivities: { of: () => ({ activity: "idle", busy: false }) },
     taskByThread: () => ({ busy: true }),
   };
   const outboundRequests = new OutboundRequestService();

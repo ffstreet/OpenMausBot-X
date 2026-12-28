@@ -4,14 +4,17 @@ import type { Entry, Journal } from "./journal.ts";
 
 export class PlatformError extends Error {
   readonly status: number;
-  constructor(status: number, code: string) {
+  /** Numbers the answer carries beside the code, such as a limit and how much of it is in use. */
+  readonly detail?: Readonly<Record<string, number>>;
+  constructor(status: number, code: string, detail?: Record<string, number>) {
     super(code);
     this.status = status;
+    if (detail) this.detail = detail;
   }
 }
 
-export function refuse(status: number, code: string): never {
-  throw new PlatformError(status, code);
+export function refuse(status: number, code: string, detail?: Record<string, number>): never {
+  throw new PlatformError(status, code, detail);
 }
 
 export const identifier = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.:@/-]{0,127}$/);

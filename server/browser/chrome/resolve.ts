@@ -9,7 +9,7 @@ import { posix, resolve, win32 } from "node:path";
 
 import { chromeForTestingExecutable, chromeForTestingPin, type ChromeForTestingPin } from "./install.ts";
 
-export type ChromeSource = "installed" | "downloaded" | "named" | "agent-browser" | "brave";
+export type ChromeSource = "installed" | "brave" | "downloaded" | "named" | "agent-browser";
 
 export interface FoundChrome { path: string; source: ChromeSource }
 
@@ -43,6 +43,9 @@ export interface ChromeEngine {
 }
 
 const MAC_CHROME_BINARY = "Contents/MacOS/Google Chrome";
+const MAC_BRAVE_BINARY = "Contents/MacOS/Brave Browser";
+/** Brave's own .deb and .rpm, then Arch's brave-bin. */
+const LINUX_BRAVE = ["/opt/brave.com/brave/brave", "/opt/brave-bin/brave"];
 const MAC_POLICIES = "/Library/Managed Preferences";
 const WINDOWS_POLICIES = [
   "HKLM\\SOFTWARE\\Policies\\Google\\Chrome",
@@ -90,28 +93,6 @@ export function installedGoogleChrome(host: ChromeHost): string | null {
   return candidates.find((candidate) => host.exists(candidate)) ?? null;
 }
 
-export function installedBrave(host: ChromeHost): string | null {
-  const { join } = paths(host.platform);
-  const candidates: string[] = [];
-  if (host.platform === "darwin") {
-    const registered = host.appForBundleId("com.brave.Browser");
-    const appPaths = [registered, "/Applications/Brave Browser.app", join(host.home, "Applications/Brave Browser.app")];
-    for (const appPath of appPaths) {
-      if (appPath) candidates.push(join(appPath, "Contents/MacOS/Brave Browser"));
-    }
-  } else if (host.platform === "win32") {
-    for (const root of [host.env.ProgramFiles, host.env["ProgramFiles(x86)"], host.env.LOCALAPPDATA]) {
-      if (root) candidates.push(join(root, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"));
-    }
-  } else if (host.platform === "linux") {
-    candidates.push("/opt/brave.com/brave/brave-browser");
-    for (const directory of linuxPath(host)) {
-      candidates.push(join(directory, "brave-browser"), join(directory, "brave-browser-stable"));
-    }
-  }
-  return candidates.find((candidate) => host.exists(candidate)) ?? null;
-}
-
 /** Microsoft Edge ships with Windows 10/11 and speaks CDP headless like Chrome, avoiding the console headless shell when Google Chrome is absent or policy-managed. */
 export function installedMicrosoftEdge(host: ChromeHost): string | null {
   // An organization's Edge policies can switch off remote debugging or force extensions in, as Chrome's can.
@@ -126,6 +107,33 @@ export function installedMicrosoftEdge(host: ChromeHost): string | null {
     if (root) candidates.push(join(root, "Microsoft", "Edge", "Application", "msedge.exe"));
   }
   return candidates.find((candidate) => host.exists(candidate)) ?? null;
+}
+
+/** The browser itself, never Linux's launcher script: an update replaces only the binary, and the script adds the
+ * person's own flags. */
+export function installedBrave(host: ChromeHost): string | null {
+  const { join } = paths(host.platform);
+  const candidates: string[] = [];
+  if (host.platform === "darwin") {
+    const registered = host.appForBundleId("com.brave.Browser");
+    if (registered) candidates.push(join(registered, MAC_BRAVE_BINARY));
+    candidates.push(join("/Applications/Brave Browser.app", MAC_BRAVE_BINARY), join(host.home, "Applications/Brave Browser.app", MAC_BRAVE_BINARY));
+  } else if (host.platform === "win32") {
+    for (const root of [host.env.ProgramFiles, host.env["ProgramFiles(x86)"], host.env.LOCALAPPDATA]) {
+      if (root) candidates.push(join(root, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"));
+    }
+  } else if (host.platform === "linux") {
+    candidates.push(...LINUX_BRAVE, "/opt/brave.com/brave/brave-browser");
+    for (const directory of linuxPath(host)) {
+      candidates.push(join(directory, "brave-browser"), join(directory, "brave-browser-stable"));
+    }
+  }
+  return candidates.find((candidate) => host.exists(candidate)) ?? null;
+}
+
+/** An operator's environment that decides the browser over any setting. */
+export function browserNamedByOperator(env: NodeJS.ProcessEnv): boolean {
+  return env.OMB_BROWSER_LEGACY_SHELL?.trim() === "1" || Boolean(env.OMB_CHROME_PATH?.trim());
 }
 
 /** Machine and user policies: a managed machine skips Google Chrome in favor of Chrome for Testing or Edge. */
@@ -232,7 +240,7 @@ function launchServicesApp(bundleId: string): string | null {
   return result.status === 0 && result.stdout.trim().endsWith(".app") ? result.stdout.trim() : null;
 }
 
-/** The registry and LaunchServices take a process each, so each answer is read once per host; files are checked every time. */
+/** The registry and LaunchServices take a process each, so each answer is kept; files are checked every time. */
 export function chromeHost(options: { dataDir: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; arch?: string; enginePath?: () => string }): ChromeHost {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;

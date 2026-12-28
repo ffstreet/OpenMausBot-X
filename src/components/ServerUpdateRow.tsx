@@ -1,7 +1,7 @@
 import { useSharedClock } from "@/lib/shared-clock";
 import { useCallback, useEffect, useState } from "react";
 
-import { unlessRefused } from "@/lib/admin-scope";
+import { asAdmin } from "@/lib/admin-scope";
 import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
 import {
@@ -44,7 +44,7 @@ export function useServerUpdate() {
   const [appAnswer, setAppAnswer] = useState<AppUpdateAnswer | null>(null);
 
   const readStatus = useCallback(async () => {
-    const next = await unlessRefused(STATUS, () => api<ServerUpdateStatus>(STATUS, { timeoutMs: 20_000 }), null);
+    const next = await asAdmin(STATUS, () => api<ServerUpdateStatus>(STATUS, { timeoutMs: 20_000 }), null);
     setStatus(next);
     return next;
   }, []);

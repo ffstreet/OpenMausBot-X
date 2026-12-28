@@ -1,3 +1,4 @@
+import { toWireGroupTask } from "../task-wire.ts";
 import type { WireGroup } from "../../shared/wire.ts";
 import type { GroupRecord, Store } from "../store.ts";
 import { chiefAbsentFrom } from "./chief-rooms.ts";
@@ -25,7 +26,7 @@ export function projectRoom(record: GroupRecord, deps: RoomProjectionDeps): Wire
     const working = deps.groupThreadIsWorking(record.id, task.threadId) || openHandoffs.some(n => n.threadId === task.threadId);
     const speaker = deps.speaker(task.threadId);
     return {
-      ...task,
+      ...toWireGroupTask(task),
       ...(task.conversationMove ? { conversationMove: { ...task.conversationMove, paused: deps.store.groupTopicPause(record.id, task.threadId) } } : {}),
       working,
       busyBotId: speaker?.botId ?? null,

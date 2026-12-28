@@ -9,7 +9,7 @@ import { isSkillName } from "./skill-md.ts";
 
 /** Commands the app already owns. A skill with one of these names keeps
  * working through the prompt index, but `/name` stays the built-in. */
-export const BUILT_IN_SLASH_COMMANDS: readonly string[] = ["goal", "schedule", "setup", "swarm", "burst", "btw", "byb", "refine"];
+export const BUILT_IN_SLASH_COMMANDS: readonly string[] = ["goal", "schedule", "setup", "swarm", "burst", "btw", "byb", "refine", "chat"];
 
 export interface SkillCommand {
   name: string;
@@ -81,12 +81,27 @@ export function blankCode(text: string): string {
   }).join("\n"));
 }
 
+const PASTE_OPEN = /^<pasted-text(?: index="\d+")?>$/;
+const PASTE_CLOSE = "</pasted-text>";
+
+/** `text` without the blocks the composer wraps pasted text and attached chats in. A block left open is ordinary text. */
+function withoutPastes(text: string): string {
+  const lines = text.split("\n");
+  const last = lines.lastIndexOf(PASTE_CLOSE);
+  let inside = false;
+  return lines.map((line, index) => {
+    if (!inside) inside = index < last && PASTE_OPEN.test(line);
+    else if (line === PASTE_CLOSE) { inside = false; return " ".repeat(line.length); }
+    return inside ? " ".repeat(line.length) : line;
+  }).join("\n");
+}
+
 /** Where a typed `/name` counts: the start of the text or after a space, ended by the end, a space, or punctuation with
  * one of those after it. */
 const SKILL_CALL = /(?:^|\s)\/([a-z0-9-]+)(?:@([a-f0-9]{16}))?(?=$|\s|[.,;:!?)]+(?:$|\s))/g;
 
 export function skillMentionRanges(text: string): Array<{ name: string; reference: string; start: number; end: number }> {
-  return [...blankCode(text).matchAll(SKILL_CALL)].flatMap((match) => {
+  return [...blankCode(withoutPastes(text)).matchAll(SKILL_CALL)].flatMap((match) => {
     const name = match[1]!;
     const end = match.index + match[0].length;
     const reference = match[2] ? `${name}@${match[2]}` : name;

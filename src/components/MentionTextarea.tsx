@@ -121,15 +121,25 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
   }, [value, fitHeight, followScroll]);
   useLayoutEffect(() => {
     let width = inputRef.current?.clientWidth;
+    let frame: number | undefined;
     const observer = new ResizeObserver(() => {
-      // Observe width only, so setting the measured height cannot create a resize loop.
       const nextWidth = inputRef.current?.clientWidth;
-      if (nextWidth !== width) { width = nextWidth; relayout(); }
+      if (nextWidth === width) return;
+      width = nextWidth;
+      // WebKit reports a resize loop if rewrapping the text changes the observed height during delivery.
+      frame ??= requestAnimationFrame(() => {
+        frame = undefined;
+        relayout();
+      });
     });
     if (inputRef.current) observer.observe(inputRef.current);
     const settings = new MutationObserver(relayout);
     settings.observe(document.documentElement, { attributes: true, attributeFilter: ROOT_TEXT_SETTINGS });
-    return () => { observer.disconnect(); settings.disconnect(); };
+    return () => {
+      observer.disconnect();
+      settings.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, [inputRef, relayout]);
   const text = String(props.value ?? "");
   const inlineLinks = skillLinks?.size ? skillMentionRanges(text).flatMap(({ name, reference, start, end }) => {
