@@ -17,7 +17,10 @@ export const workSchema = z.object({
 });
 export const peerSchema = z.object({
   federation: z.object({
-    shares: z.array(z.object({ id: z.string(), access: z.enum(["limited", "native"]), grantId: z.string() })),
+    automatic: z.boolean().optional(),
+    excluded: z.array(z.string()).optional(),
+    removed: z.array(z.string()).optional(),
+    shares: z.array(z.object({ id: z.string(), access: z.enum(["limited", "native"]), grantId: z.string(), automatic: z.boolean().optional() })),
     imports: z.array(z.string()), offers: z.array(linkedBotSchema),
   }).optional(),
   place: placeSchema, bots: z.array(linkedBotSchema),

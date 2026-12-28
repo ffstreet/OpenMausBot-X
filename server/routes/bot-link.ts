@@ -53,19 +53,20 @@ const switchBody = z.union([
  * say as a computer's, as apps from before places had kinds send it, unless it says it reads this version. */
 const pairBody = z.object({ computer: placeSchema, name, kind: z.enum(["computer", "server"]).optional(),
   /** The owner's app asks for a one-time pairing that `computer`, a server of theirs, uses itself (`DIAL_PATH` there). */
-  federation: z.literal(true).optional(), invite: z.literal(true).optional() }).strict();
+  federation: z.literal(true).optional(), automatic: z.boolean().optional(), invite: z.literal(true).optional() }).strict();
 /** What the owner's app tells one of their servers, to link My Cloud (`cloud`: its identity, as the app read it with no
  * sign-in; `name`: what the server is called there), and the app's word on that Cloud's sleep, as how long ago it heard
  * it (each side keeps its own clock). */
 const peer = z.string().regex(/^[0-9a-f]{8}$/u);
 const bot = z.string().regex(/^[\w-]{1,128}$/u);
 const update = z.union([
+  z.object({ peer, automatic: z.boolean() }).strict(),
   z.object({ peer, bot, access: z.enum(["off", "limited", "native"]) }).strict(),
   z.object({ peer, bot, imported: z.boolean() }).strict(),
   z.object({ peer, unlink: z.literal(true) }).strict(),
 ]);
 const dialBody = z.union([
-  z.object({ on: z.literal(true), origin, invite: token, name, cloud: placeSchema, federation: z.literal(true).optional(), account: z.string().max(200).optional() }).strict(),
+  z.object({ on: z.literal(true), origin, invite: token, name, cloud: placeSchema, federation: z.literal(true).optional(), automatic: z.boolean().optional(), account: z.string().max(200).optional() }).strict(),
   z.object({ on: z.literal(false) }).strict(),
   z.object({ cloud: z.enum(["asleep", "awake"]), origin, heardMsAgo: z.number().int().nonnegative().max(24 * 60 * 60_000) }).strict(),
 ]);
@@ -196,11 +197,12 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
   /** One-time pairings already used here: refused even while a request that used one is still being read. */
   const used = new Set<string>();
   /** One-time pairings made here and not used yet, by the server each is for: ended when the owner's app unpairs it. */
+  const automaticInvites = new Set<string>();
   const minted = new Map<string, Set<string>>();
   const unmint = (serverId: string, sessionId?: string) => {
     const made = minted.get(serverId);
     if (!made) return;
-    for (const id of sessionId ? [sessionId] : [...made]) { made.delete(id); if (!sessionId) deps.revoke(id); }
+    for (const id of sessionId ? [sessionId] : [...made]) { automaticInvites.delete(id); made.delete(id); if (!sessionId) deps.revoke(id); }
     if (!made.size) minted.delete(serverId);
   };
   /** The link this server asks My Cloud by, if any, and every Cloud it asks. */
@@ -286,7 +288,7 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
       await giveBack(); return json(res, 409, { error: "This server cannot be linked." });
     }
     if (place.data.id !== cloud.id) { await giveBack(); return json(res, 502, { error: direct ? "The other server’s identity changed." : "Another place answered at My Cloud's address, so this server did not link it." }); }
-    const refused = link.turnOn({ self: { id: deps.environmentId, name: called }, origin: where, token: issued, peer: place.data, ...(direct ? { kind: "server" as const, federation: true } : { kind: "cloud" as const, dialed: true, ...(account ? { account } : {}) }) });
+    const refused = link.turnOn({ self: { id: deps.environmentId, name: called }, origin: where, token: issued, peer: place.data, ...(direct ? { kind: "server" as const, federation: true, automatic: body.data.automatic === true } : { kind: "cloud" as const, dialed: true, ...(account ? { account } : {}) }) });
     if (refused) { await giveBack(); return json(res, 409, { error: refused }); }
     // One Cloud at a time: a link to the one before (another address, or My Cloud set up again at the same one) ends.
     const linked = peerKey(place.data.id);
@@ -313,7 +315,7 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
         const id = link.identityOf(choice.peer)!;
         if (link.roleOf(choice.peer) === "dialer") await endHere([choice.peer]);
         else { unmint(id); link.unpair(id); }
-      } else if (!link.configure(choice.peer, choice.bot, choice)) return json(res, 404, { error: "This bot is not available." });
+      } else if (!link.configure(choice.peer, "bot" in choice ? choice.bot : "", choice)) return json(res, 404, { error: "This bot is not available." });
       return json(res, 200, view());
     }
     if (path === DIAL_PATH) return dial(req, res, method, auth, json, readBody);
@@ -386,6 +388,8 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
       // Security: a one-time pairing is spent as it arrives, whatever follows; it pairs only the server it was made for, as
       // a server, and nothing else.
       const invited = invitedFor(auth);
+      // Only the local owner can opt in. Never trust a preference sent by the redeeming server.
+      const automatic = auth.kind === "session" && automaticInvites.has(auth.session.id);
       if (invited !== null && auth.kind === "session") {
         const spent = used.has(auth.session.id);
         used.add(auth.session.id);
@@ -421,11 +425,12 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
         if (body.data.kind !== "server" || !ownersOwn(auth)) return json(res, 403, { error: "Only the owner's own app can ask for a one-time pairing, and only for a server of theirs." });
         if (direct) unmint(body.data.computer.id);
         const made = deps.issue(auth, `Pairing ${body.data.computer.name}`, body.data.computer.id, true);
+        if (direct && body.data.automatic) automaticInvites.add(made.sessionId);
         minted.set(body.data.computer.id, (minted.get(body.data.computer.id) ?? new Set()).add(made.sessionId));
         return json(res, 200, { invite: made.token, place: self, expiresInMs: INVITE_MS });
       }
       const issued = deps.issue(auth, `Bot link · ${body.data.computer.name}`, body.data.computer.id);
-      const paired = link.pair({ self, sessionId: issued.sessionId, computer: body.data.computer, ...(direct ? { federation: true } : {}), ...(body.data.kind ? { kind: body.data.kind } : {}) });
+      const paired = link.pair({ self, sessionId: issued.sessionId, computer: body.data.computer, ...(direct ? { federation: true, automatic } : {}), ...(body.data.kind ? { kind: body.data.kind } : {}) });
       if (!paired) { deps.revoke(issued.sessionId); return json(res, 409, { error: "This Cloud already links as many computers as it can. Turn the link off on one of them first." }); }
       held.get(paired.peer)?.();
       if (paired.replaced) deps.revoke(paired.replaced);

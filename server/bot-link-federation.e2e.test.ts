@@ -62,3 +62,44 @@ it("pairs two own servers once, shares selectively and applies grants to the rec
   expect((await choose(atlas.id)).status).toBe(404);
   expect((await a.as("PUT", FEDERATION_PATH, { peer, unlink: true })).body.peers).toEqual([]);
 }, hostTimeout(240_000));
+
+it("syncs only local bots over three direct links, including new bots and per-peer exceptions", async () => {
+  const home = await launchOwnHomeFixture();
+  try {
+    const a = await home.addServer("A"), b = await home.addServer("B"), c = await home.addServer("C");
+    const atlas = await create(a, "Atlas");
+    await create(b, "Nova");
+    await create(c, "Luna");
+    const ids = async (s: OwnServer): Promise<string[]> => (await view(s)).local.map((bot: { id: string }) => bot.id).sort();
+    const [localA, localB, localC] = await Promise.all([ids(a), ids(b), ids(c)]);
+    const remaining = localA.filter(id => id !== atlas.id);
+    const connect = async (from: OwnServer, to: OwnServer, name: string, other: string) => {
+      const computer = { id: (await view(to)).id, name: other };
+      const invite = await from.as("POST", PAIR_PATH, { computer, name, kind: "server", federation: true, invite: true, automatic: true });
+      expect(invite.status).toBe(200);
+      const dial = await to.as("PUT", DIAL_PATH, { on: true, federation: true, automatic: true, origin: from.base, name: other, invite: invite.body.invite, cloud: invite.body.place });
+      expect(dial.body).toEqual({ ok: true });
+    };
+    const wait = { timeout: hostTimeout(45_000), interval: 200 };
+    const imports = async (s: OwnServer) => (await view(s)).peers.flatMap((p: { imports: string[] }) => p.imports).sort();
+    await connect(a, b, "A", "B");
+    await connect(a, c, "A", "C");
+    await expect.poll(() => imports(a), wait).toEqual([...localB, ...localC].sort());
+    await expect.poll(() => imports(b), wait).toEqual(localA);
+    await expect.poll(() => imports(c), wait).toEqual(localA);
+    await connect(b, c, "B", "C");
+    await expect.poll(() => imports(c), wait).toEqual([...localA, ...localB].sort());
+    await expect.poll(() => imports(b), wait).toEqual([...localA, ...localC].sort());
+    const peer = peerKey((await view(b)).id);
+    expect((await a.as("PUT", FEDERATION_PATH, { peer, bot: atlas.id, access: "off" })).status).toBe(200);
+    const added = await create(a, "Comet");
+    await expect.poll(() => imports(b), wait).toEqual([...remaining, added.id, ...localC].sort());
+    await expect.poll(() => imports(c), wait).toEqual([...localA, ...localB, added.id].sort());
+    expect((await a.as("PUT", FEDERATION_PATH, { peer, automatic: false })).status).toBe(200);
+    await expect.poll(() => imports(b), wait).toEqual(localC);
+    expect(await imports(a)).toEqual(localC);
+    expect((await a.as("PUT", FEDERATION_PATH, { peer, automatic: true })).status).toBe(200);
+    await expect.poll(() => imports(b), wait).toEqual([...remaining, added.id, ...localC].sort());
+    expect(await imports(a)).toEqual([...localB, ...localC].sort());
+  } finally { await home.close(); }
+}, hostTimeout(240_000));

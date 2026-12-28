@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import { useStoreSelector } from "@/state/store-select";
 import { api } from "@/state/store";
 import { t } from "@/lib/i18n";
-import { SETTINGS_INPUT, SettingsField, SettingsGroup, SettingsRows, SettingRow } from "./SettingsPrimitives";
+import { SETTINGS_INPUT, Switch, SettingsField, SettingsGroup, SettingsRows, SettingRow } from "./SettingsPrimitives";
 
 type Bot = { id: string; name: string };
 type Grant = "limited" | "native";
-type Peer = Bot & { key: string; online: boolean; shares: { id: string; access: Grant }[]; offers: (Bot & { access: Grant })[]; imports: string[] };
+type Peer = Bot & { key: string; automatic: boolean; online: boolean; shares: { id: string; access: Grant }[]; offers: (Bot & { access: Grant })[]; imports: string[] };
 type View = Bot & { local: Bot[]; peers: Peer[] };
 const path = "/api/bot-link/federation";
 const read = () => api<View>(path);
@@ -17,6 +17,7 @@ export function ServerFederation() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
+  const [automatic, setAutomatic] = useState(true);
   const [target, setTarget] = useState("");
   const [address, setAddress] = useState("");
   const [code, setCode] = useState("");
@@ -33,6 +34,22 @@ export function ServerFederation() {
     void read().then(data => { if (active) { show(data); setName(data.name); } }).catch(() => {});
     return () => { active = false; };
   }, []);
+  const connected = !!view?.peers.length;
+  useEffect(() => {
+    if (!connected || busy) return;
+    let active = true;
+    let pending = false;
+    const timer = setInterval(async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const next = await read();
+        if (active) show(next);
+      } catch { /* Keep the last known directory while offline. */ }
+      finally { pending = false; }
+    }, 5000);
+    return () => { active = false; clearInterval(timer); };
+  }, [connected, busy]);
   if (!view) return null;
 
   async function run(action: () => Promise<void>) {
@@ -48,20 +65,23 @@ export function ServerFederation() {
   const invite = () => run(async () => {
     setInvitation(""); setCopied(false);
     const answer = await api<{ invite: string; place: Bot }>("/api/bot-link/pair", {
-      method: "POST", body: JSON.stringify({ kind: "server", federation: true, invite: true, computer: { id: target.trim(), name: target.trim().slice(0, 120) }, name: name.trim() }),
+      method: "POST", body: JSON.stringify({ kind: "server", federation: true, automatic, invite: true, computer: { id: target.trim(), name: target.trim().slice(0, 120) }, name: name.trim() }),
     });
     setInvitation(JSON.stringify({ invite: answer.invite, place: answer.place }));
   });
   const connect = () => run(async () => {
     const { invite, place } = JSON.parse(code);
     if (!invite || !place?.id) throw new Error(t("fed.failed"));
-    await api("/api/bot-link/dial", { method: "PUT", body: JSON.stringify({ on: true, federation: true, origin: address.trim().replace(/\/$/u, ""), invite, name: name.trim(), cloud: place }) });
+    await api("/api/bot-link/dial", { method: "PUT", body: JSON.stringify({ on: true, federation: true, automatic, origin: address.trim().replace(/\/$/u, ""), invite, name: name.trim(), cloud: place }) });
     setCode("");
   });
   return <SettingsGroup label={t("fed.title")} block="server-federation" description={t("fed.about")}>
     <SettingsRows>
       <SettingRow title={t("fed.local")} subtitle={view.id}>
         <button type="button" className="ui-button" disabled={busy} onClick={() => void run(async () => {})}>{t("fed.refresh")}</button>
+      </SettingRow>
+      <SettingRow title={t("fed.newAuto")} subtitle={t("fed.autoHint")}>
+        <Switch aria-label={t("fed.newAuto")} checked={automatic} disabled={busy} onClick={() => { setAutomatic(!automatic); setInvitation(""); }} />
       </SettingRow>
       <fieldset disabled={busy} className="flex flex-col gap-3 px-4 py-3">
         <SettingsField label={t("fed.name")}><input className={SETTINGS_INPUT} value={name} maxLength={120} onChange={e => { setName(e.target.value); setInvitation(""); }} /></SettingsField>
@@ -89,6 +109,9 @@ export function ServerFederation() {
     {view.peers.map(peer => <SettingsRows key={peer.key}>
       <SettingRow title={peer.name} subtitle={peer.online ? t("fed.online") : t("fed.offline")}>
         <button type="button" disabled={busy} className="settings-quiet" data-danger="" onClick={() => removing === peer.key ? void update(peer, { unlink: true }) : setRemoving(peer.key)}>{removing === peer.key ? t("fed.confirm") : t("fed.unlink")}</button>
+      </SettingRow>
+      <SettingRow title={t("fed.auto")} subtitle={t("fed.autoHint")}>
+        <Switch aria-label={t("fed.auto") + " · " + peer.name} checked={peer.automatic} disabled={busy} onClick={() => void update(peer, { automatic: !peer.automatic })} />
       </SettingRow>
       {view.local.map(bot => <SettingRow key={bot.id} title={bot.name} subtitle={t("fed.share")}>
         <select aria-label={bot.name} disabled={busy} value={peer.shares.find(item => item.id === bot.id)?.access ?? "off"} onChange={e => void update(peer, { bot: bot.id, access: e.target.value })}>

@@ -203,10 +203,31 @@ export function createBotLink(deps: BotLinkDeps) {
   const share = (peer: string, id: string) => federation(peer)?.shares.find((item) => item.id === id);
   const permitted = (peer: string, frame: HandoffFrame) => !federation(peer) ||
     (deps.single?.() !== false && Boolean(frame.grantId) && share(peer, frame.to)?.grantId === frame.grantId);
-  const offered = (peer: string, bots: LinkedBot[]) => federation(peer) ? bots.flatMap((bot) => {
-    const grant = share(peer, bot.id);
-    return grant && deps.single?.() !== false ? [{ ...bot, access: grant.access, grantId: grant.grantId }] : [];
-  }) : bots;
+  type Policy = NonNullable<ReturnType<typeof federation>>;
+  const importedBots = (policy: Policy) => policy.offers.filter(bot =>
+    policy.imports.includes(bot.id) || (policy.automatic && !policy.removed?.includes(bot.id)));
+  const offered = (peer: string, bots: LinkedBot[]) => {
+    const policy = federation(peer);
+    if (!policy) return bots;
+    if (deps.single?.() === false) return [];
+    if (policy.automatic) {
+      const visible = new Set(bots.map(bot => bot.id));
+      const before = policy.shares;
+      const shares = before.filter(item => !item.automatic || visible.has(item.id));
+      const existing = new Set([...shares.map(item => item.id), ...policy.excluded ?? []]);
+      for (const id of visible) {
+        if (!existing.has(id)) shares.push({ id, access: "limited", grantId: randomUUID(), automatic: true });
+      }
+      if (shares.length !== before.length || shares.some((item, i) => item !== before[i])) {
+        policy.shares = shares;
+        try { save(); } catch (error) { policy.shares = before; throw error; }
+      }
+    }
+    return bots.flatMap(bot => {
+      const grant = share(peer, bot.id);
+      return grant ? [{ ...bot, access: grant.access, grantId: grant.grantId }] : [];
+    });
+  };
   const hello = (peer: string, bots = offered(peer, directory())) => {
     if (!state) return;
     const one = linkOf(peer);
@@ -443,7 +464,7 @@ export function createBotLink(deps: BotLinkDeps) {
             policy.offers = frame.bots;
             policy.imports = policy.imports.filter((id) => frame.bots.some((bot) => bot.id === id));
           }
-          known.bots = policy ? frame.bots.filter((bot) => policy.imports.includes(bot.id)) : frame.bots;
+          known.bots = policy ? importedBots(policy) : frame.bots;
           save(); deps.kick(); deps.directoryChanged?.();
         }
         return;
@@ -752,28 +773,36 @@ export function createBotLink(deps: BotLinkDeps) {
     federationState: () => ({
       local: directory().map(({ id, name }) => ({ id, name })),
       peers: Object.entries(state?.peers ?? {}).flatMap(([key, peer]) => peer.federation ? [{
-        key, ...peer.place, online: isOnline(key), imports: peer.federation.imports,
+        key, ...peer.place, online: isOnline(key), automatic: !!peer.federation.automatic, imports: peer.bots.map(bot => bot.id),
         shares: peer.federation.shares.map(({ id, access }) => ({ id, access })),
         offers: peer.federation.offers.map(({ id, name, access }) => ({ id, name, access })),
       }] : []),
     }),
-    configure(peer: string, id: string, change: { access: "off" | "limited" | "native" } | { imported: boolean }) {
+    configure(peer: string, id: string, change: { automatic: boolean } | { access: "off" | "limited" | "native" } | { imported: boolean }) {
       const known = state?.peers[peer], policy = known?.federation;
       if (!known || !policy) return false;
       const before = { ...policy }, bots = known.bots;
-      if ("access" in change) {
+      if ("automatic" in change) {
+        policy.automatic = change.automatic;
+        if (!change.automatic) policy.shares = policy.shares.filter(item => !item.automatic);
+      } else if ("access" in change) {
         if (change.access !== "off" && !directory().some((bot) => bot.id === id)) return false;
-        if ((share(peer, id)?.access ?? "off") === change.access) return true;
+        if (!directory().some(bot => bot.id === id) && !share(peer, id)) return false;
+        if (share(peer, id)?.access === change.access) return true;
+        policy.excluded = (policy.excluded ?? []).filter(item => item !== id);
+        if (change.access === "off") policy.excluded.push(id);
         policy.shares = policy.shares.filter((item) => item.id !== id);
         if (change.access !== "off") policy.shares.push({ id, access: change.access, grantId: randomUUID() });
       } else {
-        if (change.imported && !policy.offers.some((bot) => bot.id === id)) return false;
+        if (!policy.offers.some((bot) => bot.id === id)) return false;
         policy.imports = policy.imports.filter((item) => item !== id);
         if (change.imported) policy.imports.push(id);
-        known.bots = policy.offers.filter((bot) => policy.imports.includes(bot.id));
+        policy.removed = (policy.removed ?? []).filter(item => item !== id);
+        if (!change.imported) policy.removed.push(id);
       }
+      known.bots = importedBots(policy);
       try { save(); } catch (error) { known.federation = before; known.bots = bots; throw error; }
-      if ("access" in change) hello(peer);
+      if (!("imported" in change)) hello(peer);
       deps.kick(); deps.directoryChanged?.();
       return true;
     },
@@ -827,7 +856,7 @@ export function createBotLink(deps: BotLinkDeps) {
     /** This place asks another from now on: it keeps that place's address, its sign-in there and the account that was for.
      * A Cloud is the first link where this place has none or asks in it already; every other place is a link of its own.
      * The same place at the same address keeps its bots and work. Answers why not, or null. */
-    turnOn(input: { self: Place; origin: string; token: string; account?: string; peer: Place; kind?: PlaceKind; via?: "tunnel"; dialed?: boolean; federation?: boolean }): string | null {
+    turnOn(input: { self: Place; origin: string; token: string; account?: string; peer: Place; kind?: PlaceKind; via?: "tunnel"; dialed?: boolean; federation?: boolean; automatic?: boolean }): string | null {
       const key = peerKey(input.peer.id), kind = input.kind ?? "cloud", before = state?.peers[key];
       if (roleOf(key) === "acceptor") return `${placeName(key)} is linked to this place already, from its side.`;
       const firstLink = () => kind === "cloud" && (!state || state.role === "dialer");
@@ -843,7 +872,7 @@ export function createBotLink(deps: BotLinkDeps) {
         delete state.account; delete state.sleeps; delete state.dialed;
         Object.assign(state, asks);
         state.peers[key] = known;
-      } else state.peers[key] = { ...known, ...(input.federation ? { federation: { shares: [], imports: [], offers: [] } } : {}), kind, link: { role: "dialer", ...asks, ...(input.via ? { via: input.via } : {}) } };
+      } else state.peers[key] = { ...known, ...(input.federation ? { federation: { automatic: !!input.automatic, shares: [], imports: [], offers: [] } } : {}), kind, link: { role: "dialer", ...asks, ...(input.via ? { via: input.via } : {}) } };
       save();
       if (!same) deps.linked?.(key);
       deps.kick();
@@ -852,7 +881,7 @@ export function createBotLink(deps: BotLinkDeps) {
     },
     /** One place that asks this one is paired. The session its link used before is returned, for the caller to end; other
      * links are left as they are. Null when no more fit, or when this place asks that one itself. */
-    pair(input: { self: Place; sessionId: string; computer: Place; kind?: PlaceKind; federation?: boolean }): { peer: string; replaced?: string } | null {
+    pair(input: { self: Place; sessionId: string; computer: Place; kind?: PlaceKind; federation?: boolean; automatic?: boolean }): { peer: string; replaced?: string } | null {
       const key = peerKey(input.computer.id);
       if (roleOf(key) === "dialer") return null;
       const known = state?.peers[key];
@@ -860,7 +889,7 @@ export function createBotLink(deps: BotLinkDeps) {
       state ??= { v: 2, role: "acceptor", self: input.self, peers: {}, threads: {}, work: {} };
       state.self = input.self;
       const own = state.role !== "acceptor";
-      state.peers[key] = { place: input.computer, ...(input.federation ? { federation: { shares: [], imports: [], offers: [] } } : {}), bots: !input.federation && known?.place.id === input.computer.id ? known.bots : [], sessionId: input.sessionId, seenAt: now(),
+      state.peers[key] = { place: input.computer, ...(input.federation ? { federation: { automatic: !!input.automatic, shares: [], imports: [], offers: [] } } : {}), bots: !input.federation && known?.place.id === input.computer.id ? known.bots : [], sessionId: input.sessionId, seenAt: now(),
         ...(own || (input.kind && input.kind !== "computer") ? { kind: input.kind ?? "computer" } : {}), ...(own ? { link: { role: "acceptor" as const } } : {}) };
       save();
       deps.linked?.(key);

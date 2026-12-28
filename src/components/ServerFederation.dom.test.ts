@@ -12,7 +12,7 @@ it("imports an offered bot and adds its qualified address to a room", async () =
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   const root = createRoot(container);
-  const peer = { key: "1234abcd", name: "Mac", online: true, shares: [], imports: [] as string[], offers: [{ id: "atlas", name: "Atlas", access: "limited" }] };
+  const peer = { key: "1234abcd", name: "Mac", automatic: false, online: true, shares: [], imports: [] as string[], offers: [{ id: "atlas", name: "Atlas", access: "limited" }] };
   api.mockImplementation(async (path, init) => {
     if (!init) return { id: "local", name: "Linux", local: [], peers: [{ ...peer }] };
     const data = JSON.parse(init.body);
@@ -21,6 +21,11 @@ it("imports an offered bot and adds its qualified address to a room", async () =
   });
   try {
     await act(async () => root.render(createElement(ServerFederation)));
+    const switches = container.querySelectorAll<HTMLButtonElement>('[role="switch"]');
+    expect(switches[0]?.getAttribute("aria-checked")).toBe("true");
+    expect(switches[1]?.getAttribute("aria-checked")).toBe("false");
+    await act(async () => switches[1]!.click());
+    expect(api).toHaveBeenCalledWith("/api/bot-link/federation", { method: "PUT", body: JSON.stringify({ peer: peer.key, automatic: true }) });
     expect(container.textContent).toContain("Atlas");
     await act(async () => Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Add bot")!.click());
     const room = container.querySelector("select")!;
