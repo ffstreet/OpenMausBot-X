@@ -10,11 +10,16 @@ export const workSchema = z.object({
   root: z.string(), from: z.string(), person: z.string().optional(), at: z.number(),
   /** The assignment here that does the work; its words are read from the runtime's own row. */
   child: z.string().optional(),
+  grantId: z.string().optional(),
   done: z.object({ ok: z.boolean(), outcome: z.string().optional(), /** Kept only when no assignment here ran. */ text: z.string().optional() }).optional(),
   /** When the requester said it has the result. */
   ackedAt: z.number().optional(),
 });
 export const peerSchema = z.object({
+  federation: z.object({
+    shares: z.array(z.object({ id: z.string(), access: z.enum(["limited", "native"]), grantId: z.string() })),
+    imports: z.array(z.string()), offers: z.array(linkedBotSchema),
+  }).optional(),
   place: placeSchema, bots: z.array(linkedBotSchema),
   /** On the Cloud: the one session that may use this computer's link. */
   sessionId: z.string().optional(),

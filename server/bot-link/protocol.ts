@@ -17,6 +17,7 @@ export const handoffOfRoot = (rootId: string): string => rootId.slice(LINK_PREFI
 
 export const SYNC_PATH = "/api/bot-link/sync";
 export const PAIR_PATH = "/api/bot-link/pair";
+export const FEDERATION_PATH = "/api/bot-link/federation";
 export const STATE_PATH = "/api/bot-link";
 /** On a server: its owner's app has it link My Cloud itself, with a one-time pairing the app got there. */
 export const DIAL_PATH = "/api/bot-link/dial";
@@ -73,6 +74,8 @@ export const linkedBotSchema = z.object({
   /** It takes no new work now: the person paused it, or the place's plan keeps it asleep (server/host/linked-roster.ts
    * leaves it out, and the link offers it to no one). A version that does not know it drops it as it reads. */
   paused: z.boolean().optional(),
+  grantId: z.string().uuid().optional(),
+  access: z.enum(["limited", "native"]).optional(),
 });
 export type LinkedBot = z.infer<typeof linkedBotSchema>;
 
@@ -83,7 +86,7 @@ export const fileWay = z.enum(["sent", "returned"]);
 export type FileWay = z.infer<typeof fileWay>;
 
 const handoff = z.object({
-  t: z.literal("handoff"), id, to: id,
+  t: z.literal("handoff"), id, to: id, grantId: z.string().uuid().optional(),
   from: z.object({ botId: id, name, threadId: id }).strict(),
   /** The requester's name for the thread the work runs in: the same one continues the same thread on the working side. */
   thread: id,

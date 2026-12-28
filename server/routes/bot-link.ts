@@ -24,7 +24,7 @@ import { z } from "zod";
 import { createDialers, type Dialer, type Dialers } from "../bot-link/dial.ts";
 import type { LinkGrants } from "../bot-link/link-grants.ts";
 import type { BotLink } from "../bot-link/link.ts";
-import { BOTS_PATH, COMMANDS_PATH, DIAL_PATH, FILE_PATH, INVITE_MS, LEVEL_HEADER, PAIR_PATH, PROTOCOL_LEVEL, SEEN_MS, STATE_PATH, SYNC_PATH, cloudOriginAllowed, fileWay, levelOf, linkOriginAllowed, peerKey, placeSchema, syncRequest, type PlaceKind } from "../bot-link/protocol.ts";
+import { BOTS_PATH, COMMANDS_PATH, FEDERATION_PATH, DIAL_PATH, FILE_PATH, INVITE_MS, LEVEL_HEADER, PAIR_PATH, PROTOCOL_LEVEL, SEEN_MS, STATE_PATH, SYNC_PATH, cloudOriginAllowed, fileWay, levelOf, linkOriginAllowed, peerKey, placeSchema, syncRequest, type PlaceKind } from "../bot-link/protocol.ts";
 import { FILE_MAX_BYTES } from "../../shared/upload-limits.ts";
 import { answerAsleep } from "../cloud-power.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -53,12 +53,19 @@ const switchBody = z.union([
  * say as a computer's, as apps from before places had kinds send it, unless it says it reads this version. */
 const pairBody = z.object({ computer: placeSchema, name, kind: z.enum(["computer", "server"]).optional(),
   /** The owner's app asks for a one-time pairing that `computer`, a server of theirs, uses itself (`DIAL_PATH` there). */
-  invite: z.literal(true).optional() }).strict();
+  federation: z.literal(true).optional(), invite: z.literal(true).optional() }).strict();
 /** What the owner's app tells one of their servers, to link My Cloud (`cloud`: its identity, as the app read it with no
  * sign-in; `name`: what the server is called there), and the app's word on that Cloud's sleep, as how long ago it heard
  * it (each side keeps its own clock). */
+const peer = z.string().regex(/^[0-9a-f]{8}$/u);
+const bot = z.string().regex(/^[\w-]{1,128}$/u);
+const update = z.union([
+  z.object({ peer, bot, access: z.enum(["off", "limited", "native"]) }).strict(),
+  z.object({ peer, bot, imported: z.boolean() }).strict(),
+  z.object({ peer, unlink: z.literal(true) }).strict(),
+]);
 const dialBody = z.union([
-  z.object({ on: z.literal(true), origin, invite: token, name, cloud: placeSchema, account: z.string().max(200).optional() }).strict(),
+  z.object({ on: z.literal(true), origin, invite: token, name, cloud: placeSchema, federation: z.literal(true).optional(), account: z.string().max(200).optional() }).strict(),
   z.object({ on: z.literal(false) }).strict(),
   z.object({ cloud: z.enum(["asleep", "awake"]), origin, heardMsAgo: z.number().int().nonnegative().max(24 * 60 * 60_000) }).strict(),
 ]);
@@ -211,7 +218,7 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
   };
   /** The places linked here now whose work a grant decides: a server's or a Cloud's (a computer's runs at the bot's own
    * level here, grant or not). Never an address or a sign-in. */
-  const grantable = () => { const status = link.status(); return status.on ? status.links.filter((one) => one.kind === "server" || one.kind === "cloud") : []; };
+  const grantable = () => { const status = link.status(); return status.on ? status.links.filter((one) => !link.federated(one.key) && (one.kind === "server" || one.kind === "cloud")) : []; };
   const commandsState = (grants: LinkGrants) => ({ places: grantable().map((one) => ({ key: one.key, kind: one.kind, id: one.environmentId, name: one.name, on: grants.granted(one.key) })) });
   /** On a server or a Cloud: its owner reads and sets which of their other places may run commands here
    * (link-grants.ts). Security: only the owner's own sign-in, while this place is still theirs alone; only a place linked
@@ -250,38 +257,65 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
     }
     if (!("on" in body.data) || !body.data.on) { await endHere(cloudDials()); return json(res, 200, dialState()); }
     const { origin: where, invite, name: called, cloud, account } = body.data;
-    if (!dialOriginAllowed(where)) return json(res, 400, { error: "The Cloud's address must be https." });
+    const direct = body.data.federation === true;
+    if (direct && (cloud.id === deps.environmentId || link.has(peerKey(cloud.id)))) return json(res, 409, { error: "Choose a different, unlinked server." });
+    if (direct ? !linkOriginAllowed(where) : !dialOriginAllowed(where)) return json(res, 400, { error: direct ? "Use HTTPS, loopback or a Tailscale address." : "The Cloud's address must be https." });
     if (link.roleOf(peerKey(cloud.id)) === "acceptor") return json(res, 409, { error: "That place is linked to this one already, from its own side." });
     const ask = deps.fetch ?? fetch;
-    type Paired = { token?: unknown; place?: unknown } | null;
+    type Paired = { federation?: boolean; token?: unknown; place?: unknown } | null;
     let paired: Paired = null, status = 0;
     try {
+      if (direct) {
+        const proof = await ask(`${where}/.well-known/openmausbot/environment`, { redirect: "error", cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(10_000) });
+        if (!proof.ok || (await proof.json() as { environmentId?: unknown }).environmentId !== cloud.id)
+          return json(res, 409, { error: "This address does not match the invited server." });
+      }
       const response = await ask(`${where}${PAIR_PATH}`, { method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(30_000),
         headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${invite}`, origin: where, [LEVEL_HEADER]: String(PROTOCOL_LEVEL) },
-        body: JSON.stringify({ computer: { id: deps.environmentId, name: called }, name: cloud.name, kind: "server" }) });
+        body: JSON.stringify({ computer: { id: deps.environmentId, name: called }, name: cloud.name, kind: "server", ...(direct ? { federation: true } : {}) }) });
       status = response.status;
       paired = await response.json().catch(() => null) as Paired;
-    } catch { return json(res, 502, { error: "My Cloud could not be reached from this server. Try again in a moment." }); }
+    } catch { return json(res, 502, { error: direct ? "Could not reach the other server. Check the address and connection." : "My Cloud could not be reached from this server. Try again in a moment." }); }
     const issued = typeof paired?.token === "string" ? paired.token : null, place = placeSchema.safeParse(paired?.place);
     /** The sign-in that place just gave has no keeper here: it is told the link is over. */
     const giveBack = () => ask(`${where}${SYNC_PATH}`, { method: "POST", redirect: "error", signal: AbortSignal.timeout(5_000), headers: { "content-type": "application/json", authorization: `Bearer ${issued}`, origin: where },
       body: JSON.stringify({ ack: 0, frames: [{ t: "bye" }], wait: 0 }) }).then((answer) => answer.body?.cancel(), () => {});
-    if (!issued || !place.success) return json(res, 502, { error: `My Cloud did not pair this server (it answered ${status}).` });
+    if (!issued || !place.success) return json(res, 502, { error: direct ? "The other server refused pairing. Check the invitation and server ID." : `My Cloud did not pair this server (it answered ${status}).` });
     // Security: the place that answers is the Cloud the app read at that address, or nothing of it is kept.
-    if (place.data.id !== cloud.id) { await giveBack(); return json(res, 502, { error: "Another place answered at My Cloud's address, so this server did not link it." }); }
-    const refused = link.turnOn({ self: { id: deps.environmentId, name: called }, origin: where, token: issued, peer: place.data, kind: "cloud", dialed: true, ...(account ? { account } : {}) });
+    if (direct && (!paired?.federation || link.has(peerKey(cloud.id)) || !stillOwn())) {
+      await giveBack(); return json(res, 409, { error: "This server cannot be linked." });
+    }
+    if (place.data.id !== cloud.id) { await giveBack(); return json(res, 502, { error: direct ? "The other server’s identity changed." : "Another place answered at My Cloud's address, so this server did not link it." }); }
+    const refused = link.turnOn({ self: { id: deps.environmentId, name: called }, origin: where, token: issued, peer: place.data, ...(direct ? { kind: "server" as const, federation: true } : { kind: "cloud" as const, dialed: true, ...(account ? { account } : {}) }) });
     if (refused) { await giveBack(); return json(res, 409, { error: refused }); }
     // One Cloud at a time: a link to the one before (another address, or My Cloud set up again at the same one) ends.
     const linked = peerKey(place.data.id);
-    await endHere(cloudDials().filter((peer) => peer !== linked));
+    if (!direct) await endHere(cloudDials().filter((peer) => peer !== linked));
     deps.turnedOn?.();
     asks.of(linked)?.start();
+    if (direct) return json(res, 200, { ok: true });
     return json(res, 200, dialState());
   }
 
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
-    if (path !== STATE_PATH && path !== PAIR_PATH && path !== SYNC_PATH && path !== FILE_PATH && path !== BOTS_PATH && path !== DIAL_PATH && path !== COMMANDS_PATH) return PASS;
+    if (path !== FEDERATION_PATH && path !== STATE_PATH && path !== PAIR_PATH && path !== SYNC_PATH && path !== FILE_PATH && path !== BOTS_PATH && path !== DIAL_PATH && path !== COMMANDS_PATH) return PASS;
     res.setHeader("cache-control", "no-store");
+    if (path === FEDERATION_PATH) {
+      if (deps.kind !== "server" || !ownersOwn(auth) || !stillOwn()) { req.resume(); return json(res, 403, { error: "Only a single-owner server can manage these links." }); }
+      const view = () => ({ id: deps.environmentId, name: link.selfName(), ...link.federationState() });
+      if (method === "GET") { req.resume(); return json(res, 200, view()); }
+      if (method !== "PUT") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
+      const parsed = update.safeParse(await readBody(req, 4096));
+      if (!parsed.success) return json(res, 400, { error: "Invalid server or bot selection." });
+      const choice = parsed.data;
+      if (!link.federated(choice.peer)) return json(res, 404, { error: "This server is not linked." });
+      if ("unlink" in choice) {
+        const id = link.identityOf(choice.peer)!;
+        if (link.roleOf(choice.peer) === "dialer") await endHere([choice.peer]);
+        else { unmint(id); link.unpair(id); }
+      } else if (!link.configure(choice.peer, choice.bot, choice)) return json(res, 404, { error: "This bot is not available." });
+      return json(res, 200, view());
+    }
     if (path === DIAL_PATH) return dial(req, res, method, auth, json, readBody);
     if (path === COMMANDS_PATH) return commandsAt(req, res, method, auth, json, readBody);
 
@@ -376,23 +410,27 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
       if (!body.data.kind && ((deps.kind && deps.kind !== "cloud") || levelOf(req.headers[LEVEL_HEADER]) >= 3)) return json(res, 400, { error: KIND_OWED });
       if (invited !== null && (body.data.kind !== "server" || body.data.invite || body.data.computer.id !== invited)) return json(res, 403, { error: "This one-time pairing is for another server." });
       if (link.roleOf(peerKey(body.data.computer.id)) === "dialer") return json(res, 409, { error: "This place is linked to that place already, from its own side." });
+      const direct = body.data.federation === true;
+      if (direct && (deps.kind !== "server" || body.data.kind !== "server" || body.data.computer.id === deps.environmentId ||
+        (!body.data.invite && invited === null) || link.has(peerKey(body.data.computer.id)))) return json(res, 409, { error: "Choose a different, unlinked server and use a one-time invitation." });
+      if (!direct && invited !== null && deps.kind === "server") return json(res, 403, { error: "This invitation requires selective sharing." });
       const self = { id: deps.environmentId, name: body.data.name };
       if (body.data.invite) {
         // Only for a server, asked by the owner's own sign-in: a one-time pairing, never this place's link itself.
-        // Only My Cloud makes them: a server is linked by a server of its own only through the owner's app.
-        if (deps.kind !== "cloud") return json(res, 403, { error: "Only My Cloud makes a one-time pairing for a server." });
+        if (!direct && deps.kind !== "cloud") return json(res, 403, { error: "Only My Cloud makes a one-time pairing for a server." });
         if (body.data.kind !== "server" || !ownersOwn(auth)) return json(res, 403, { error: "Only the owner's own app can ask for a one-time pairing, and only for a server of theirs." });
+        if (direct) unmint(body.data.computer.id);
         const made = deps.issue(auth, `Pairing ${body.data.computer.name}`, body.data.computer.id, true);
         minted.set(body.data.computer.id, (minted.get(body.data.computer.id) ?? new Set()).add(made.sessionId));
         return json(res, 200, { invite: made.token, place: self, expiresInMs: INVITE_MS });
       }
       const issued = deps.issue(auth, `Bot link · ${body.data.computer.name}`, body.data.computer.id);
-      const paired = link.pair({ self, sessionId: issued.sessionId, computer: body.data.computer, ...(body.data.kind ? { kind: body.data.kind } : {}) });
+      const paired = link.pair({ self, sessionId: issued.sessionId, computer: body.data.computer, ...(direct ? { federation: true } : {}), ...(body.data.kind ? { kind: body.data.kind } : {}) });
       if (!paired) { deps.revoke(issued.sessionId); return json(res, 409, { error: "This Cloud already links as many computers as it can. Turn the link off on one of them first." }); }
       held.get(paired.peer)?.();
       if (paired.replaced) deps.revoke(paired.replaced);
       deps.turnedOn?.();
-      return json(res, 200, { token: issued.token, place: self });
+      return json(res, 200, { token: issued.token, place: self, ...(direct ? { federation: true } : {}) });
     }
 
     const peer = auth.kind === "session" ? link.peerOfSession(auth.session.id) : null;

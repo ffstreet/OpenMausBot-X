@@ -111,7 +111,7 @@ export interface LinkLimitsDeps {
   /** What this place is. Security: read from how this server runs (index.ts), never from a link. */
   selfKind?: PlaceKind;
   /** On a server or a Cloud: the person let that place run commands here (link-grants.ts). */
-  grant?(peer: string): boolean;
+  grant?(peer: string, botId?: string, nodeId?: string): boolean;
   /** What a linked place is, as this place recorded it when the link was made; undefined once it is no longer linked. */
   sourceKind?(peer: string): PlaceKind | undefined;
   /** The place a hand-off taken here came from, by the hand-off's id, from the link's own record of it. */
@@ -120,7 +120,7 @@ export interface LinkLimitsDeps {
   /** Without `selfKind`: a place that limits nothing while this answers true, and everything from anywhere by the one
    * grant otherwise. Asked each time. */
   cloud?(): boolean;
-  node(id: string): { rootId: string } | undefined;
+  node(id: string): { rootId: string; botId?: string } | undefined;
   /** Whether this bot's engine runs a turn without its shell (its guestTurns is "confined"). */
   confinable(bot: { id: string }): boolean;
 }
@@ -181,19 +181,19 @@ export function createLinkLimits(deps: LinkLimitsDeps) {
     const rootId = deps.node(nodeId)?.rootId ?? nodeId;
     return deps.source?.(handoffOfRoot(rootId)) ?? farRootPeer(rootId);
   };
-  const granted = (peer: string | undefined, kind: PlaceKind | undefined): boolean => {
+  const granted = (peer: string | undefined, kind: PlaceKind | undefined, botId?: string, nodeId?: string): boolean => {
     if (!peer || !kind) return false;
-    if (self !== "computer") return deps.grant?.(peer) === true;
+    if (self !== "computer") return deps.grant?.(peer, botId, nodeId) === true;
     return kind === "cloud" ? commandsLent && places.cloud !== false : places[`s${peer}`] === true;
   };
   /** Work from `peer` runs confined here now. */
-  const off = (peer: string | undefined): boolean => {
+  const off = (peer: string | undefined, botId?: string, nodeId?: string): boolean => {
     if (!self) return !commandsLent && !deps.cloud?.();
     const kind = kindOf(peer);
-    return linkConfines(self, kind, granted(peer, kind));
+    return linkConfines(self, kind, granted(peer, kind, botId, nodeId));
   };
   const linesOf = (peer: string | undefined): LinkLines => (self ? linkLines(self, kindOf(peer), peer ? deps.placeName?.(peer) : undefined) : CLOUD_ON_COMPUTER);
-  const limited = (nodeId: string | undefined): boolean => fromFarSide(nodeId, deps.node) && off(peerOf(nodeId!));
+  const limited = (nodeId: string | undefined): boolean => fromFarSide(nodeId, deps.node) && off(peerOf(nodeId!), deps.node(nodeId!)?.botId, nodeId);
 
   return {
     /** This coordinated turn is work from another place, and that place may not run commands here: it runs limited. */
@@ -214,7 +214,7 @@ export function createLinkLimits(deps: LinkLimitsDeps) {
      * place's. */
     farRoot: (peer?: string): ReturnType<typeof randomUUID> => `${LINK_PREFIX}${peer && /^[0-9a-f]{8}$/u.test(peer) ? `from-${peer}` : "here"}-${randomUUID()}`,
     /** At accept: why this bot cannot take work from `peer` now (its engine always has a shell), or null. */
-    acceptRefusal: (bot: { id: string }, peer?: string): string | null => (off(peer) && !deps.confinable(bot) ? linesOf(peer).engineRefusal : null),
+    acceptRefusal: (bot: { id: string }, peer?: string): string | null => (off(peer, bot.id) && !deps.confinable(bot) ? linesOf(peer).engineRefusal : null),
     /** The turn's input as its engine gets it. Unlimited: the same object, untouched. `limited`: the lines it is told,
      * or true for a Cloud's on a computer. */
     input<T extends SendTurnInput>(limited: boolean | LinkLines, instance: { driverKind?: string }, turn: T): T {

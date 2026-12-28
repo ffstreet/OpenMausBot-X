@@ -24,6 +24,7 @@
 // Only work whose lineage started with the person is sent (`lineage`, owner-lineage.ts), and briefs and results cross
 // with the secrets in them masked, which the words themselves then say. Still open: what comes back (results, files, a far member's line in a room) is read by the person's own
 // turns at their level, and a grant is read when each turn starts. Turning the link off on the computer ends all of it.
+import { randomUUID } from "node:crypto";
 import type { CoordinateBotsCall, Coordinator, CoordinatorHost, HandoffView, HostTurnResult } from "../coordinator.ts";
 import type { PassedFile } from "../host/handoff-files.ts";
 import { withTargetsHere, type CoordinateResult, type PeerDeliveryReceipt } from "../peer-delivery.ts";
@@ -68,6 +69,7 @@ export interface BotLinkDeps {
   /** The first wait before a file that could not cross is tried again (link-files.ts FILE_RETRY_MS; tests). */
   fileRetryMs?: number;
   coordinator(): Coordinator;
+  single?(): boolean;
   bots(): readonly LocalBot[];
   bot(id: string): LocalBot | null | undefined;
   /** Why this bot takes no work now (it moved away, it is paused), or null. */
@@ -197,7 +199,15 @@ export function createBotLink(deps: BotLinkDeps) {
   }
   /** A place on the first version takes a hello only with the fields that version knows. */
   const basic = ({ id, name, title, description, model, level }: LinkedBot): LinkedBot => ({ id, name, ...(title ? { title } : {}), ...(description ? { description } : {}), ...(model ? { model } : {}), ...(level ? { level } : {}) });
-  const hello = (peer: string, bots = directory()) => {
+  const federation = (peer: string) => state?.peers[peer]?.federation;
+  const share = (peer: string, id: string) => federation(peer)?.shares.find((item) => item.id === id);
+  const permitted = (peer: string, frame: HandoffFrame) => !federation(peer) ||
+    (deps.single?.() !== false && Boolean(frame.grantId) && share(peer, frame.to)?.grantId === frame.grantId);
+  const offered = (peer: string, bots: LinkedBot[]) => federation(peer) ? bots.flatMap((bot) => {
+    const grant = share(peer, bot.id);
+    return grant && deps.single?.() !== false ? [{ ...bot, access: grant.access, grantId: grant.grantId }] : [];
+  }) : bots;
+  const hello = (peer: string, bots = offered(peer, directory())) => {
     if (!state) return;
     const one = linkOf(peer);
     one.bots = JSON.stringify(bots);
@@ -211,8 +221,8 @@ export function createBotLink(deps: BotLinkDeps) {
   const tellBots = () => {
     telling = undefined;
     if (!state) return;
-    const bots = directory(), listed = JSON.stringify(bots);
-    for (const peer of Object.keys(state.peers)) { const one = live.get(peer); if (one?.bots !== undefined && one.bots !== listed) hello(peer, bots); }
+    const all = directory();
+    for (const peer of Object.keys(state.peers)) { const one = live.get(peer), bots = offered(peer, all); if (one?.bots !== undefined && one.bots !== JSON.stringify(bots)) hello(peer, bots); }
   };
 
   /** `person`: work a person waits on (it may wake a sleeping Cloud); other work never wakes it, and may be given up. */
@@ -259,7 +269,10 @@ export function createBotLink(deps: BotLinkDeps) {
     // work that is not the person's own, or that came in from a third place, is kept from going.
     const stays = staysHere(node.rootId, address.peer) ?? deps.lineage?.recorded(origin?.source, coordinator.node(node.rootId)?.threadId) ?? null;
     if (stays) { resulted.add(node.id); return Promise.resolve({ ok: false, text: stays }); }
+    const grantId = federation(address.peer) ? remoteOf(node.botId)?.bot.grantId : undefined;
+    if (federation(address.peer) && (!grantId || deps.single?.() === false)) return Promise.resolve({ ok: false, text: "This server cannot send this assignment." });
     const frame: HandoffFrame = {
+      ...(grantId ? { grantId } : {}),
       t: "handoff", id: node.id, to: address.botId,
       from: { botId: parent?.botId ?? "unknown", name: (sender?.name ?? "Teammate").slice(0, 120), threadId: parent?.threadId ?? node.threadId },
       thread: node.threadId, text: crossing(node.text, BRIEF_MAX), mode: node.mode,
@@ -353,7 +366,7 @@ export function createBotLink(deps: BotLinkDeps) {
     if (FAR_ROOT_ID.test(frame.id)) { log("bot link: a hand-off whose id is not one a place gives its work was dropped"); return; }
     const known = state.work[frame.id];
     if (known) { if (known.peer === peer && known.done) dispatchResult(frame.id); return; }
-    if (!frame.files?.length || !deps.files) { start(peer, frame, []); return; }
+    if (!permitted(peer, frame) || !frame.files?.length || !deps.files) { start(peer, frame, []); return; }
     if (accepting.has(frame.id)) return;
     accepting.add(frame.id);
     fetched(peer, frame.id, "sent", frame.files).then((files) => { settled(`in:${frame.id}`); start(peer, frame, files); }, (error) => {
@@ -367,13 +380,16 @@ export function createBotLink(deps: BotLinkDeps) {
   }
 
   function start(peer: string, frame: HandoffFrame, files: readonly PassedFile[]): void {
-    if (!state || state.work[frame.id]) return;
+    if (!state?.peers[peer] || state.work[frame.id]) return;
     const root = linkRoot(frame.id);
     const address = { botId: linkedId(peer, frame.from.botId), threadId: root };
     const work: Work = { peer, root, from: frame.from.name, ...(frame.person ? { person: frame.person } : {}), at: now() };
     const refuse = (text: string) => { state!.work[frame.id] = work; recordResult(frame.id, { ok: false, text, outcome: "refused" }); };
+    const grant = share(peer, frame.to);
+    if (!permitted(peer, frame)) return refuse("This bot is not shared with this server.");
+    if (grant) work.grantId = grant.grantId;
     const bot = deps.bot(frame.to);
-    if (!bot || bot.hidden) return refuse("That bot is no longer here.");
+    if (!bot || bot.hidden || movedAway(bot)) return refuse("That bot is no longer here.");
     const refusal = deps.refusal?.(bot) ?? deps.acceptRefusal?.(bot, peer);
     if (refusal) return refuse(refusal);
     const coordinator = deps.coordinator();
@@ -382,7 +398,7 @@ export function createBotLink(deps: BotLinkDeps) {
         requester: { kind: "external_runtime", runId: root, botId: address.botId, threadId: address.threadId },
         origin: { kind: frame.origin.kind, source: frame.origin.kind === "routine" ? "routine" : "peer", ref: frame.from.threadId, ...(frame.origin.quote ? { quote: frame.origin.quote } : {}) },
       } });
-      const key = `${peer}:${frame.thread}`;
+      const key = grant ? `${peer}:${JSON.stringify([grant.grantId, bot.id, frame.from.botId, frame.from.threadId, frame.thread])}` : `${peer}:${frame.thread}`;
       let threadId = state.threads[key]?.threadId;
       if (!threadId || !deps.hasThread(bot.id, threadId)) {
         const opened = deps.openThread(bot, `@${frame.from.name} · work`, { botId: address.botId, name: frame.from.name, threadId: address.threadId }, frame.text);
@@ -420,7 +436,16 @@ export function createBotLink(deps: BotLinkDeps) {
         if (frame.place.id !== known.place.id) { log("bot link: a hello from another place than the one paired was dropped"); return; }
         // Security: the kind a hello carries is that place's own claim, so it is neither kept nor acted on.
         const place: Place = { id: frame.place.id, name: frame.place.name };
-        if (JSON.stringify([place, frame.bots]) !== JSON.stringify([known.place, known.bots])) { known.place = place; known.bots = frame.bots; save(); deps.kick(); deps.directoryChanged?.(); }
+        const policy = known.federation;
+        if (JSON.stringify([place, frame.bots]) !== JSON.stringify([known.place, policy?.offers ?? known.bots])) {
+          known.place = place;
+          if (policy) {
+            policy.offers = frame.bots;
+            policy.imports = policy.imports.filter((id) => frame.bots.some((bot) => bot.id === id));
+          }
+          known.bots = policy ? frame.bots.filter((bot) => policy.imports.includes(bot.id)) : frame.bots;
+          save(); deps.kick(); deps.directoryChanged?.();
+        }
         return;
       }
       case "handoff": return accept(peer, frame);
@@ -665,7 +690,13 @@ export function createBotLink(deps: BotLinkDeps) {
       // Work for a place that cannot be reached, waiting to go or already running there, is held by no clock.
       away: (node) => (awayNode(node) ? Boolean(state) && Boolean(node.parentId) && !isOnline(peerOf(node)) : inner.away?.(node) ?? false),
       run: (node, resumed, signal, composed) => {
-        if (!awayNode(node)) return inner.run(node, resumed, signal, composed);
+        if (!awayNode(node)) {
+          const work = farRoot(node.rootId) ? state?.work[handoffOfRoot(node.rootId)] : undefined;
+          if (work?.grantId && (deps.single?.() === false || work.child !== node.id || share(work.peer, node.botId)?.grantId !== work.grantId)) {
+            return Promise.resolve({ ok: false, text: "This server no longer has permission for this assignment.", outcome: "refused" });
+          }
+          return inner.run(node, resumed, signal, composed);
+        }
         if (!node.parentId) return Promise.resolve({ ok: true, text: "" });
         return runRemote(node, signal);
       },
@@ -708,6 +739,44 @@ export function createBotLink(deps: BotLinkDeps) {
 
   return {
     host, coordinate, resolve, candidates,
+    federated: (peer: string) => Boolean(federation(peer)),
+    nativeAccess(peer: string, botId?: string, nodeId?: string) {
+      if (!botId) return false;
+      const grant = share(peer, botId);
+      if (grant?.access !== "native") return false;
+      if (!nodeId) return true;
+      const root = deps.coordinator().node(nodeId)?.rootId;
+      const work = root && state?.work[handoffOfRoot(root)];
+      return Boolean(work && work.peer === peer && work.child === nodeId && work.grantId === grant.grantId);
+    },
+    federationState: () => ({
+      local: directory().map(({ id, name }) => ({ id, name })),
+      peers: Object.entries(state?.peers ?? {}).flatMap(([key, peer]) => peer.federation ? [{
+        key, ...peer.place, online: isOnline(key), imports: peer.federation.imports,
+        shares: peer.federation.shares.map(({ id, access }) => ({ id, access })),
+        offers: peer.federation.offers.map(({ id, name, access }) => ({ id, name, access })),
+      }] : []),
+    }),
+    configure(peer: string, id: string, change: { access: "off" | "limited" | "native" } | { imported: boolean }) {
+      const known = state?.peers[peer], policy = known?.federation;
+      if (!known || !policy) return false;
+      const before = { ...policy }, bots = known.bots;
+      if ("access" in change) {
+        if (change.access !== "off" && !directory().some((bot) => bot.id === id)) return false;
+        if ((share(peer, id)?.access ?? "off") === change.access) return true;
+        policy.shares = policy.shares.filter((item) => item.id !== id);
+        if (change.access !== "off") policy.shares.push({ id, access: change.access, grantId: randomUUID() });
+      } else {
+        if (change.imported && !policy.offers.some((bot) => bot.id === id)) return false;
+        policy.imports = policy.imports.filter((item) => item !== id);
+        if (change.imported) policy.imports.push(id);
+        known.bots = policy.offers.filter((bot) => policy.imports.includes(bot.id));
+      }
+      try { save(); } catch (error) { known.federation = before; known.bots = bots; throw error; }
+      if ("access" in change) hello(peer);
+      deps.kick(); deps.directoryChanged?.();
+      return true;
+    },
     on: () => state !== null,
     /** What this place is called, as the other places were told. */
     selfName: () => state?.self.name ?? "",
@@ -758,11 +827,11 @@ export function createBotLink(deps: BotLinkDeps) {
     /** This place asks another from now on: it keeps that place's address, its sign-in there and the account that was for.
      * A Cloud is the first link where this place has none or asks in it already; every other place is a link of its own.
      * The same place at the same address keeps its bots and work. Answers why not, or null. */
-    turnOn(input: { self: Place; origin: string; token: string; account?: string; peer: Place; kind?: PlaceKind; via?: "tunnel"; dialed?: boolean }): string | null {
+    turnOn(input: { self: Place; origin: string; token: string; account?: string; peer: Place; kind?: PlaceKind; via?: "tunnel"; dialed?: boolean; federation?: boolean }): string | null {
       const key = peerKey(input.peer.id), kind = input.kind ?? "cloud", before = state?.peers[key];
       if (roleOf(key) === "acceptor") return `${placeName(key)} is linked to this place already, from its side.`;
       const firstLink = () => kind === "cloud" && (!state || state.role === "dialer");
-      const same = before && !before.link === firstLink() && (before.link ?? state!).origin === input.origin ? before : undefined;
+      const same = !input.federation && before && !before.link === firstLink() && (before.link ?? state!).origin === input.origin ? before : undefined;
       const replaced = [...(before && !same ? [key] : []), ...(firstLink() && cloudPeer() && cloudPeer() !== key ? [cloudPeer()!] : [])];
       if (peersAs("dialer").filter((peer) => peer !== key && !replaced.includes(peer)).length >= PEERS_MAX) return "This place already links as many places as it can. Turn the link to one of them off first.";
       for (const peer of replaced) { if (state && Object.keys(state.peers).length === 1) off(false); else dropPeer(peer, `The link to ${placeName(peer)} was replaced before the work came back.`, undefined, false); }
@@ -774,7 +843,7 @@ export function createBotLink(deps: BotLinkDeps) {
         delete state.account; delete state.sleeps; delete state.dialed;
         Object.assign(state, asks);
         state.peers[key] = known;
-      } else state.peers[key] = { ...known, kind, link: { role: "dialer", ...asks, ...(input.via ? { via: input.via } : {}) } };
+      } else state.peers[key] = { ...known, ...(input.federation ? { federation: { shares: [], imports: [], offers: [] } } : {}), kind, link: { role: "dialer", ...asks, ...(input.via ? { via: input.via } : {}) } };
       save();
       if (!same) deps.linked?.(key);
       deps.kick();
@@ -783,7 +852,7 @@ export function createBotLink(deps: BotLinkDeps) {
     },
     /** One place that asks this one is paired. The session its link used before is returned, for the caller to end; other
      * links are left as they are. Null when no more fit, or when this place asks that one itself. */
-    pair(input: { self: Place; sessionId: string; computer: Place; kind?: PlaceKind }): { peer: string; replaced?: string } | null {
+    pair(input: { self: Place; sessionId: string; computer: Place; kind?: PlaceKind; federation?: boolean }): { peer: string; replaced?: string } | null {
       const key = peerKey(input.computer.id);
       if (roleOf(key) === "dialer") return null;
       const known = state?.peers[key];
@@ -791,7 +860,7 @@ export function createBotLink(deps: BotLinkDeps) {
       state ??= { v: 2, role: "acceptor", self: input.self, peers: {}, threads: {}, work: {} };
       state.self = input.self;
       const own = state.role !== "acceptor";
-      state.peers[key] = { place: input.computer, bots: known?.place.id === input.computer.id ? known.bots : [], sessionId: input.sessionId, seenAt: now(),
+      state.peers[key] = { place: input.computer, ...(input.federation ? { federation: { shares: [], imports: [], offers: [] } } : {}), bots: !input.federation && known?.place.id === input.computer.id ? known.bots : [], sessionId: input.sessionId, seenAt: now(),
         ...(own || (input.kind && input.kind !== "computer") ? { kind: input.kind ?? "computer" } : {}), ...(own ? { link: { role: "acceptor" as const } } : {}) };
       save();
       deps.linked?.(key);
