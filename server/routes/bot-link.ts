@@ -194,6 +194,11 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
    * is one). */
   const ownersOwn = (auth: RequestAuth): auth is Extract<RequestAuth, { kind: "session" }> => auth.kind === "session" && deps.owner(auth) && !auth.session.token && !auth.session.fixedTerm
     && !auth.session.audience && !auth.session.moveIn && !auth.session.userId?.startsWith(LINK_USER) && invitedFor(auth) === null;
+  // Only a verified desktop window or a trusted local browser counts as a viewer.
+  // Raw loopback (including an SSH forward), companion and service calls do not.
+  const personalHost = deps.kind === "server" || deps.kind === "computer";
+  const localViewer = (auth: RequestAuth) => auth.kind === "loopback" && auth.desktopViewer === true && deps.local(auth);
+  const federationOwner = (auth: RequestAuth) => personalHost && (ownersOwn(auth) || localViewer(auth));
   /** One-time pairings already used here: refused even while a request that used one is still being read. */
   const used = new Set<string>();
   /** One-time pairings made here and not used yet, by the server each is for: ended when the owner's app unpairs it. */
@@ -243,13 +248,16 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
    * word on the Cloud's sleep. The pairing is used here, once, at the address the app named, and must answer as the Cloud
    * the app read there; the sign-in it gives is kept here and never answered. */
   async function dial(req: Parameters<RouteHandler>[0]["req"], res: ServerResponse, method: string, auth: RequestAuth, json: Parameters<RouteHandler>[0]["json"], readBody: Parameters<RouteHandler>[0]["readBody"]) {
-    if (deps.kind !== "server") { req.resume(); return json(res, 403, { error: "Only a server of the person's own links My Cloud this way." }); }
-    if (!ownersOwn(auth)) { req.resume(); return json(res, 403, { error: "Only this server's owner, signed in from their own app, can link it to their Cloud." }); }
+    if (!personalHost || (deps.kind !== "server" && method !== "PUT")) { req.resume(); return json(res, 403, { error: "Only a server of the person's own links My Cloud this way." }); }
+    if (!federationOwner(auth)) { req.resume(); return json(res, 403, { error: "Only this server's owner, signed in from their own app, can link it to their Cloud." }); }
     if (!stillOwn()) { req.resume(); return json(res, 403, { error: NOT_OWN }); }
     if (method === "GET") { req.resume(); return json(res, 200, dialState()); }
     if (method !== "PUT") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
     const body = dialBody.safeParse(await readBody(req, 16 * 1024));
     if (!body.success) return json(res, 400, { error: "send { on: true, origin, invite, name, cloud: { id, name } }, { on: false } or { cloud: \"asleep\" | \"awake\", origin, heardMsAgo }" });
+    if ((deps.kind !== "server" || !ownersOwn(auth)) && !("on" in body.data && body.data.on && body.data.federation)) {
+      return json(res, 403, { error: "Only a server owner can change a Cloud link." });
+    }
     const known = cloudLink();
     if ("cloud" in body.data && !("on" in body.data)) {
       const { cloud: word, origin: where, heardMsAgo } = body.data, heardAt = Date.now() - heardMsAgo;
@@ -303,7 +311,7 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
     if (path !== FEDERATION_PATH && path !== STATE_PATH && path !== PAIR_PATH && path !== SYNC_PATH && path !== FILE_PATH && path !== BOTS_PATH && path !== DIAL_PATH && path !== COMMANDS_PATH) return PASS;
     res.setHeader("cache-control", "no-store");
     if (path === FEDERATION_PATH) {
-      if (deps.kind !== "server" || !ownersOwn(auth) || !stillOwn()) { req.resume(); return json(res, 403, { error: "Only a single-owner server can manage these links." }); }
+      if (!federationOwner(auth) || !stillOwn()) { req.resume(); return json(res, 403, { error: "Only a single-owner server can manage these links." }); }
       const view = () => ({ id: deps.environmentId, name: link.selfName(), ...link.federationState() });
       if (method === "GET") { req.resume(); return json(res, 200, view()); }
       if (method !== "PUT") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
@@ -396,7 +404,7 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
         deps.revoke(auth.session.id);
         unmint(invited, auth.session.id);
         if (spent || method !== "POST" || !deps.owner(auth)) { req.resume(); return json(res, 403, { error: "This one-time pairing was used already, or is not for this." }); }
-      } else if (!deps.owner(auth)) { req.resume(); return json(res, 403, { error: "Only this place's owner can link their computer to it." }); }
+      } else if (!deps.owner(auth) && !(method === "POST" && federationOwner(auth))) { req.resume(); return json(res, 403, { error: "Only this place's owner can link their computer to it." }); }
       if (method === "DELETE") {
         req.resume();
         const computer = url.searchParams.get("computer") ?? undefined;
@@ -409,20 +417,23 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
       if (!stillOwn()) { req.resume(); return json(res, 403, { error: NOT_OWN }); }
       const body = pairBody.safeParse(await readBody(req, 16 * 1024));
       if (!body.success) return json(res, 400, { error: "send { computer: { id, name }, name }" });
+      if (localViewer(auth) && !(body.data.federation && body.data.invite)) {
+        return json(res, 403, { error: "Use a federation invitation." });
+      }
       // Security: a place that does not say what it is would be taken for the person's computer, whose work runs here at
       // the bot's own level (server/bot-link/far-side.ts), so only a pairing an app from before kinds could send goes without.
       if (!body.data.kind && ((deps.kind && deps.kind !== "cloud") || levelOf(req.headers[LEVEL_HEADER]) >= 3)) return json(res, 400, { error: KIND_OWED });
       if (invited !== null && (body.data.kind !== "server" || body.data.invite || body.data.computer.id !== invited)) return json(res, 403, { error: "This one-time pairing is for another server." });
       if (link.roleOf(peerKey(body.data.computer.id)) === "dialer") return json(res, 409, { error: "This place is linked to that place already, from its own side." });
       const direct = body.data.federation === true;
-      if (direct && (deps.kind !== "server" || body.data.kind !== "server" || body.data.computer.id === deps.environmentId ||
+      if (direct && (!personalHost || body.data.kind !== "server" || body.data.computer.id === deps.environmentId ||
         (!body.data.invite && invited === null) || link.has(peerKey(body.data.computer.id)))) return json(res, 409, { error: "Choose a different, unlinked server and use a one-time invitation." });
-      if (!direct && invited !== null && deps.kind === "server") return json(res, 403, { error: "This invitation requires selective sharing." });
+      if (!direct && invited !== null && personalHost) return json(res, 403, { error: "This invitation requires selective sharing." });
       const self = { id: deps.environmentId, name: body.data.name };
       if (body.data.invite) {
         // Only for a server, asked by the owner's own sign-in: a one-time pairing, never this place's link itself.
         if (!direct && deps.kind !== "cloud") return json(res, 403, { error: "Only My Cloud makes a one-time pairing for a server." });
-        if (body.data.kind !== "server" || !ownersOwn(auth)) return json(res, 403, { error: "Only the owner's own app can ask for a one-time pairing, and only for a server of theirs." });
+        if (body.data.kind !== "server" || !(direct ? federationOwner(auth) : ownersOwn(auth))) return json(res, 403, { error: "Only the owner's own app can ask for a one-time pairing, and only for a server of theirs." });
         if (direct) unmint(body.data.computer.id);
         const made = deps.issue(auth, `Pairing ${body.data.computer.name}`, body.data.computer.id, true);
         if (direct && body.data.automatic) automaticInvites.add(made.sessionId);

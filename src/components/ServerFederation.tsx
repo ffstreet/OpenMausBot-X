@@ -14,6 +14,7 @@ const read = () => api<View>(path);
 export function ServerFederation() {
   const groups = useStoreSelector(state => state.groups);
   const [view, show] = useState<View>();
+  const [attempt, retry] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
@@ -31,9 +32,14 @@ export function ServerFederation() {
   const [removing, setRemoving] = useState("");
   useEffect(() => {
     let active = true;
-    void read().then(data => { if (active) { show(data); setName(data.name); } }).catch(() => {});
-    return () => { active = false; };
-  }, []);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    void api<View>(path, { signal: controller.signal }).then(data => {
+      if (active) { show(data); setName(data.name); }
+    }).catch(() => { if (active) setError(t("fed.unavailable")); })
+      .finally(() => clearTimeout(timeout));
+    return () => { active = false; clearTimeout(timeout); controller.abort(); };
+  }, [attempt]);
   const connected = !!view?.peers.length;
   useEffect(() => {
     if (!connected || busy) return;
@@ -50,7 +56,11 @@ export function ServerFederation() {
     }, 5000);
     return () => { active = false; clearInterval(timer); };
   }, [connected, busy]);
-  if (!view) return null;
+  if (!view) return <SettingsGroup label={t("fed.title")} block="server-federation">
+    <SettingsRows><SettingRow title={error || t("fed.loading")}>
+      {error && <button type="button" className="ui-button" onClick={() => { setError(""); retry(n => n + 1); }}>{t("fed.refresh")}</button>}
+    </SettingRow></SettingsRows>
+  </SettingsGroup>;
 
   async function run(action: () => Promise<void>) {
     setError(""); setBusy(true);

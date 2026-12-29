@@ -103,3 +103,29 @@ it("syncs only local bots over three direct links, including new bots and per-pe
     expect(await imports(a)).toEqual([...localB, ...localC].sort());
   } finally { await home.close(); }
 }, hostTimeout(240_000));
+
+it("links a verified desktop and a paired Web owner in either direction without granting raw loopback or Cloud control", async () => {
+  const home = await launchOwnHomeFixture();
+  try {
+    const web = await home.addServer("Web");
+    const desktop = { as: home.local, base: home.desktopBase };
+    const a = await desktop.as("GET", FEDERATION_PATH);
+    expect(a.status).toBe(200);
+    expect((await fetch(desktop.base + FEDERATION_PATH)).status).toBe(403);
+    expect((await fetch(web.base + FEDERATION_PATH)).status).toBe(403);
+    expect((await desktop.as("PUT", DIAL_PATH, { on: false })).status).toBe(403);
+    const b = await web.as("GET", FEDERATION_PATH);
+    expect(b.status).toBe(200);
+    expect((await desktop.as("POST", PAIR_PATH, { kind: "server", name: "Local", computer: { id: b.body.id, name: "Web" } })).status).toBe(403);
+    for (const [host, caller] of [[web, desktop], [desktop, web]] as const) {
+      const target = (await caller.as("GET", FEDERATION_PATH)).body.id;
+      const invite = await host.as("POST", PAIR_PATH, { computer: { id: target, name: "Other" }, name: "Host", kind: "server", federation: true, automatic: true, invite: true });
+      expect(invite.status).toBe(200);
+      const dial = await caller.as("PUT", DIAL_PATH, { on: true, federation: true, automatic: true, origin: host.base, name: "Other", invite: invite.body.invite, cloud: invite.body.place });
+      expect(dial.body).toEqual({ ok: true });
+      await expect.poll(async () => (await host.as("GET", FEDERATION_PATH)).body.peers[0]?.online, { timeout: hostTimeout(30000) }).toBe(true);
+      expect((await caller.as("PUT", FEDERATION_PATH, { peer: peerKey(invite.body.place.id), unlink: true })).status).toBe(200);
+      await expect.poll(async () => (await host.as("GET", FEDERATION_PATH)).body.peers, { timeout: hostTimeout(30000) }).toEqual([]);
+    }
+  } finally { await home.close(); }
+}, hostTimeout(180_000));

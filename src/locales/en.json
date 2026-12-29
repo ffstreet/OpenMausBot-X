@@ -2,6 +2,8 @@
   "fed.copied": "Copied",
   "fed.copyFailed": "Select and copy the invitation manually.",
   "fed.room": "Add to room",
+  "fed.loading": "Loading server links…",
+  "fed.unavailable": "Could not load links. Sign in as the sole owner, check that this server supports linking, then refresh.",
   "fed.title": "Link your servers",
   "fed.about": "Only link servers you own. Each side controls its own sharing. Normal access allows the other server to run commands here.",
   "fed.newAuto": "Automatically share bots on new links",

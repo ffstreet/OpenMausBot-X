@@ -22,7 +22,9 @@ vi.mock("@/state/store", async (original) => {
   const subscribe = (listener: () => void) => { fx.listeners.add(listener); return () => { fx.listeners.delete(listener); }; };
   return {
     ...actual,
-    api: () => new Promise(() => {}),
+    api: (path: string) => path === "/api/bot-link/federation"
+      ? Promise.resolve({ id: "my-server-id", name: "Desktop", peers: [], local: [] })
+      : new Promise(() => {}),
     useStore: () => {
       const section = useSyncExternalStore(subscribe, () => fx.section);
       return { state: { ...actual.initialState, appSettingsSection: section, config: { composio: { configured: false }, features: fx.features }, instances: [], bots: [] }, dispatch: fx.dispatch };
@@ -215,4 +217,13 @@ describe("Settings search keyboard navigation", () => {
     }
     expect(fx.dispatch).not.toHaveBeenCalledWith({ type: "toggleAppSettings", open: false });
   });
+});
+
+it.each(["Link your servers", "跨服务器协作"])("opens federation from Settings search for %s", async (query) => {
+  flushSync(() => root.render(createElement(SettingsModal)));
+  search(query);
+  flushSync(() => hit("server-federation").click());
+  expect(fx.section).toBe("bots");
+  await vi.waitFor(() => expect(body().querySelector('[data-settings-block="server-federation"]')?.textContent).toContain("my-server-id"));
+  expect(fx.setAdvancedMode).not.toHaveBeenCalled();
 });

@@ -14,7 +14,7 @@ it("imports an offered bot and adds its qualified address to a room", async () =
   const root = createRoot(container);
   const peer = { key: "1234abcd", name: "Mac", automatic: false, online: true, shares: [], imports: [] as string[], offers: [{ id: "atlas", name: "Atlas", access: "limited" }] };
   api.mockImplementation(async (path, init) => {
-    if (!init) return { id: "local", name: "Linux", local: [], peers: [{ ...peer }] };
+    if (!init?.method) return { id: "local", name: "Linux", local: [], peers: [{ ...peer }] };
     const data = JSON.parse(init.body);
     if (path === "/api/bot-link/federation" && data.imported && data.peer === peer.key) peer.imports = [data.bot];
     return {};
@@ -31,6 +31,24 @@ it("imports an offered bot and adds its qualified address to a room", async () =
     const room = container.querySelector("select")!;
     await act(async () => { room.value = "room"; room.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(api).toHaveBeenCalledWith("/api/groups/room", { method: "PATCH", body: JSON.stringify({ memberIds: ["local", "link-1234abcd-atlas"] }) });
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the settings entry visible after a refusal and recovers on Refresh", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  api.mockRejectedValueOnce(new Error("403")).mockResolvedValueOnce({ id: "verified-id", name: "Mac", peers: [], local: [] });
+  try {
+    await act(async () => root.render(createElement(ServerFederation)));
+    expect(container.textContent).toContain("Link your servers");
+    expect(container.textContent).toContain("sole owner");
+    await act(async () => container.querySelector("button")!.click());
+    expect(container.textContent).toContain("verified-id");
+    expect(container.textContent).not.toContain("sole owner");
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();
