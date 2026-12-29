@@ -171,7 +171,7 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
   };
   /** Links this place asks are turned off: these, or (`all`) every one. Each end is written down before its place is
    * asked, so a server stopped mid-way tells it later (when the app next says it is awake); a Cloud the app says sleeps is
-   * not woken to be told. Security: only a Cloud is told here. A server or a computer ends without a word to its address,
+   * not woken to be told. Direct federation verifies the remote identity before sending goodbye. A server or a computer ends without a word to its address,
    * and nothing is kept to say there later: what answers there may not be the place the link was made with (an SSH
    * tunnel's port while it is down, a server set up again), and the link's sign-in is not sent to it to find out. The app
    * tells that place itself, over the person's own sign-in there, once it read who answers. */
@@ -180,7 +180,18 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
     const clouds = new Set(link.dials().filter((one) => one.cloud).map((one) => one.peer));
     for (const peer of peers) {
       const target = link.targetOf(peer), asking = asks.of(peer), sleeping = asking?.state().asleep === true;
-      await asking?.stop();
+      // Ordinary links are ended by Electron. Federation has no Electron mediator.
+      let notify = false;
+      if (target && link.federated(peer)) {
+        try {
+          const proof = await (deps.fetch ?? fetch)(target.origin + "/.well-known/openmausbot/environment", {
+            redirect: "error", cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(5000),
+          });
+          const id = proof.ok && (await proof.json() as { environmentId?: unknown }).environmentId;
+          notify = !!id && id === link.identityOf(peer) && link.targetOf(peer)?.token === target.token;
+        } catch { /* Offline: still revoke locally. */ }
+      }
+      await asking?.stop({ bye: notify });
       if (!clouds.has(peer)) link.turnOff(true, peer);
       else if (target && !sleeping) ended.push(target.origin);
     }

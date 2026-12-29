@@ -111,6 +111,7 @@ export interface LinkLimitsDeps {
   /** What this place is. Security: read from how this server runs (index.ts), never from a link. */
   selfKind?: PlaceKind;
   /** On a server or a Cloud: the person let that place run commands here (link-grants.ts). */
+  federated?(peer: string): boolean;
   grant?(peer: string, botId?: string, nodeId?: string): boolean;
   /** What a linked place is, as this place recorded it when the link was made; undefined once it is no longer linked. */
   sourceKind?(peer: string): PlaceKind | undefined;
@@ -183,7 +184,7 @@ export function createLinkLimits(deps: LinkLimitsDeps) {
   };
   const granted = (peer: string | undefined, kind: PlaceKind | undefined, botId?: string, nodeId?: string): boolean => {
     if (!peer || !kind) return false;
-    if (self !== "computer") return deps.grant?.(peer, botId, nodeId) === true;
+    if (self !== "computer" || deps.federated?.(peer)) return deps.grant?.(peer, botId, nodeId) === true;
     return kind === "cloud" ? commandsLent && places.cloud !== false : places[`s${peer}`] === true;
   };
   /** Work from `peer` runs confined here now. */

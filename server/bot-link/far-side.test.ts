@@ -230,3 +230,14 @@ describe("what a limited turn's engine is given", () => {
     expect(LINK_ACTION_DENIED).toMatch(/off/u);
   });
 });
+
+it("uses only the per-bot grant for a federated desktop, even with an existing place-wide grant", () => {
+  const limits = createLinkLimits({
+    selfKind: "computer", node: () => undefined, sourceKind: () => "server",
+    federated: peer => peer === "aabbccdd", grant: (_, bot) => bot === "native", confinable: () => false,
+  });
+  expect(limits.acceptRefusal({ id: "native" }, "aabbccdd")).toBeNull();
+  limits.receive({ type: LINK_COMMANDS_MESSAGE, on: true, places: { saabbccdd: true } });
+  expect(limits.acceptRefusal({ id: "limited" }, "aabbccdd")).toBeTruthy();
+  expect(limits.acceptRefusal({ id: "native" }, "12345678")).toBeTruthy();
+});

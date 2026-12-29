@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { launchOwnHomeFixture, type OwnHomeFixture, type OwnServer } from "../scripts/testing/own-home-fixture.ts";
 import { COMMANDS_PATH, DIAL_PATH, FEDERATION_PATH, PAIR_PATH, peerKey } from "./bot-link/protocol.ts";
+import { sessionCookieName } from "./request-auth.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 let fixture: OwnHomeFixture | undefined;
@@ -116,6 +117,10 @@ it("links a verified desktop and a paired Web owner in either direction without 
     expect((await desktop.as("PUT", DIAL_PATH, { on: false })).status).toBe(403);
     const b = await web.as("GET", FEDERATION_PATH);
     expect(b.status).toBe(200);
+    const cookie = sessionCookieName(Number(new URL(web.base).port), b.body.id) + "=" + web.token;
+    const page = await fetch(web.base + FEDERATION_PATH, { headers: { cookie, origin: web.base, "sec-fetch-site": "same-origin" } });
+    expect(page.status).toBe(200);
+    expect(await page.json()).toMatchObject({ id: b.body.id });
     expect((await desktop.as("POST", PAIR_PATH, { kind: "server", name: "Local", computer: { id: b.body.id, name: "Web" } })).status).toBe(403);
     for (const [host, caller] of [[web, desktop], [desktop, web]] as const) {
       const target = (await caller.as("GET", FEDERATION_PATH)).body.id;
